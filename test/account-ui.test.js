@@ -235,3 +235,21 @@ test('session expiration closes the account dropdown and clears the profile', as
     assert.equal(b.nodes.accountName.textContent, 'Account');
     assert.equal(b.nodes.profileName.textContent, '—');
 });
+
+test('antenna nav link follows session state and auth-only pages redirect on sign-out', async () => {
+    const b = browser({ userId: 'user' });
+    b.nodes.antennaNavLink = { hidden: true };
+    b.document.body = { dataset: { requiresAuth: 'true' } };
+    let redirected = null;
+    b.window.location.replace = target => { redirected = target; };
+    b.run('auth.js');
+    assert.equal(b.nodes.antennaNavLink.hidden, false);
+    await flush();
+    assert.equal(b.nodes.antennaNavLink.hidden, false);
+    assert.equal(redirected, null);
+    b.session({ enabled: true, user: null, csrfToken: null });
+    b.window.dispatchEvent({ type: 'focus' });
+    await flush();
+    assert.equal(b.nodes.antennaNavLink.hidden, true);
+    assert.equal(redirected, '/');
+});

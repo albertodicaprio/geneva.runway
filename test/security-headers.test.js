@@ -208,3 +208,17 @@ test('malformed percent-encoded paths return 400 and leave the server healthy', 
     }
     assert.equal((await fetch(`${baseUrl}/`)).status, 200);
 });
+
+test('antenna page and API require sign-in while public nav keeps the link hidden', async () => {
+    for (const pathname of ['/', '/arrivals.html', '/stats.html', '/weather.html']) {
+        const html = await (await fetch(`${baseUrl}${pathname}`)).text();
+        assert.match(html, /href="\/antenna\.html" id="antennaNavLink"[^>]*hidden/);
+    }
+    for (const pathname of ['/antenna.html', '/api/antenna']) {
+        const response = await fetch(`${baseUrl}${pathname}`, { headers: { Cookie: 'gva-session=forged' } });
+        assert.equal(response.status, 401);
+        assert.equal(response.headers.get('cache-control'), 'no-store');
+        const body = await response.text();
+        assert.doesNotMatch(body, /antenna\.local|fr24key/);
+    }
+});

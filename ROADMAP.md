@@ -940,6 +940,21 @@ Completed stats access update:
 
 Remaining maintenance:
 
+- [x] Add a signed-in-only FR24 antenna stats page (`/antenna.html`) and API
+  (`/api/antenna`), revealing the Antenna nav link on sign-in and redirecting
+  off the page on sign-out. Keep feeder URLs (`FR24_FEEDER_URL`, optional
+  `FR24_MONITOR_URL`/`FR24_FLIGHTS_URL`), antenna coordinates (`ANTENNA_LAT`,
+  `ANTENNA_LON`), and `ANTENNA_HISTORY_DIR` strictly server-side, and strip
+  `fr24key` from all responses and logs. Poll `fr24feed`'s embedded HTTP server
+  sequentially with `Connection: close` and a single transient retry to avoid
+  socket drops, enrich both ADS-B and Mode-S-only contacts via ADSBdb, and
+  persist daily history (`/app/data/antenna-history` in Compose) for multi-day
+  overview, daily/hourly rollups, DF0–DF31 breakdowns, 16-wind compass sectors,
+  and aircraft rankings.
+  Validation: all 275 tests pass, including config/parsing, auth gating,
+  counter/DF reset handling, sequential retry behavior, and multi-day aggregation;
+  live smoke checks verified against `http://antenna.local:8754`.
+
 - [x] Click a recorded aircraft trail to seek the map timeline to the time at
   the pointer, using the trail's curved geometry and recorded point timestamps.
   Keyboard trail activation still opens aircraft details. Validation: 266 tests

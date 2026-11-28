@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Antenna · Geneva Air Traffic</title>
+    <link rel="icon" href="plane_ico.ico" sizes="any">
+    <script src="theme.js"></script>
+    <script defer src="auth.js"></script>
+    <script defer src="telegram.js"></script>
+    <!-- UMAMI_TRACKER -->
+    <link rel="stylesheet" href="style.css">
+</head>
+
+<body data-requires-auth="true">
+    <div class="container">
+        <header class="page-header">
+            <p class="eyebrow">LSGG · GENEVA</p>
+            <div class="header-title">
+                <h1>Antenna</h1>
+                <div class="account-controls">
+                    <!-- User icon: Carbon Design System (see THIRD_PARTY_NOTICES.md). -->
+                    <a class="theme-toggle" id="signIn" href="/auth/google" hidden><svg class="account-icon" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M8,2c1.4,0,2.5,1.1,2.5,2.5S9.4,7,8,7S5.5,5.9,5.5,4.5S6.6,2,8,2 M8,1C6.1,1,4.5,2.6,4.5,4.5S6.1,8,8,8s3.5-1.6,3.5-3.5S9.9,1,8,1z"/><path d="M13,15h-1v-2.5c0-1.4-1.1-2.5-2.5-2.5h-3C5.1,10,4,11.1,4,12.5V15H3v-2.5C3,10.6,4.6,9,6.5,9h3c1.9,0,3.5,1.6,3.5,3.5V15z"/></svg><span>Login</span></a>
+                    <details class="account-menu" id="accountMenu" hidden>
+                        <summary class="theme-toggle" id="accountToggle"><svg class="account-icon" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M8,2c1.4,0,2.5,1.1,2.5,2.5S9.4,7,8,7S5.5,5.9,5.5,4.5S6.6,2,8,2 M8,1C6.1,1,4.5,2.6,4.5,4.5S6.1,8,8,8s3.5-1.6,3.5-3.5S9.9,1,8,1z"/><path d="M13,15h-1v-2.5c0-1.4-1.1-2.5-2.5-2.5h-3C5.1,10,4,11.1,4,12.5V15H3v-2.5C3,10.6,4.6,9,6.5,9h3c1.9,0,3.5,1.6,3.5,3.5V15z"/></svg><span id="accountName">Account</span><span class="account-chevron" aria-hidden="true">⌄</span></summary>
+                        <div class="account-panel">
+                            <h2>Profile</h2>
+                            <dl class="account-profile">
+                                <div><dt>Name</dt><dd id="profileName">—</dd></div>
+                                <div><dt>Email</dt><dd id="profileEmail">—</dd></div>
+                                <div>
+                                    <dt id="themeSettingLabel">Theme</dt>
+                                    <dd><button class="theme-toggle" id="nightModeToggle" type="button" aria-describedby="themeSettingLabel" hidden>
+                                        <span data-theme-icon aria-hidden="true">◷</span> <span data-theme-label>Auto</span>
+                                    </button></dd>
+                                </div>
+                            </dl>
+                            <h2>Telegram Integration</h2>
+                            <div class="telegram-integration" id="telegramIntegration">
+                                <p class="telegram-connection"><span id="telegramStatus" role="status">Open this menu to check Telegram.</span> <span id="telegramAccount" hidden></span></p>
+                                <div class="telegram-actions">
+                                    <button class="theme-toggle" id="telegramTest" type="button" hidden>Send test message</button>
+                                    <button class="theme-toggle" id="telegramConnect" type="button" disabled>Connect</button>
+                                    <button class="theme-toggle" id="telegramDisconnect" type="button" hidden>Disconnect</button>
+                                </div>
+                                <div class="telegram-link" id="telegramLinkPanel" hidden>
+                                    <p>Open Telegram or scan this code with your phone, then press Start.</p>
+                                    <a id="telegramLink" target="_blank" rel="noopener noreferrer">Open Telegram</a>
+                                    <img id="telegramQr" width="240" height="240" alt="Scan to connect your Telegram account" hidden>
+                                    <p id="telegramExpiry"></p>
+                                </div>
+                                <p class="telegram-message" id="telegramMessage" role="status"></p>
+                                <div class="telegram-alert-settings">
+                                    <h3>Alerts</h3>
+                                    <div class="telegram-alert-row">
+                                        <label class="telegram-alert-toggle" for="predictedRunwayAlerts">
+                                            <span>Arrival runway changes</span>
+                                            <input id="predictedRunwayAlerts" type="checkbox" role="switch" aria-describedby="predictedRunwayAlertHelp" disabled>
+                                        </label>
+                                        <div class="telegram-alert-help">
+                                            <button type="button" aria-label="About arrival runway changes" aria-describedby="predictedRunwayAlertHelp">ⓘ</button>
+                                            <p id="predictedRunwayAlertHelp" role="tooltip">Alerts follow two consecutive arrivals indicating the same new runway. Runway direction is inferred from tracking.</p>
+                                        </div>
+                                    </div>
+                                    <div class="telegram-alert-row busy-arrival-toggle">
+                                        <label class="telegram-alert-toggle" for="busyArrivalAlerts">
+                                            <span>Busy arrivals</span>
+                                            <input id="busyArrivalAlerts" type="checkbox" role="switch" aria-describedby="busyArrivalAlertHelp" disabled>
+                                        </label>
+                                        <div class="telegram-alert-help">
+                                            <button type="button" aria-label="About busy arrivals" aria-describedby="busyArrivalAlertHelp">ⓘ</button>
+                                            <p id="busyArrivalAlertHelp" role="tooltip">One alert per busy period; resets after five minutes at or below your threshold. Counts live tracked Geneva arrivals.</p>
+                                        </div>
+                                    </div>
+                                    <div class="busy-arrival-threshold">
+                                        <label for="busyArrivalThreshold">More than
+                                            <input id="busyArrivalThreshold" type="number" min="1" max="100" step="1" inputmode="numeric" enterkeyhint="done" value="10" aria-describedby="busyArrivalAlertHelp" disabled> arrivals
+                                        </label>
+                                        <button class="theme-toggle" id="busyArrivalThresholdSave" type="button" aria-label="Save busy arrival threshold" disabled>Save</button>
+                                    </div>
+                                    <div class="telegram-alert-row busy-arrival-toggle">
+                                        <label class="telegram-alert-toggle" for="holdingArrivalAlerts">
+                                            <span>Possible holding</span>
+                                            <input id="holdingArrivalAlerts" type="checkbox" role="switch" aria-describedby="holdingArrivalAlertHelp" disabled>
+                                        </label>
+                                        <div class="telegram-alert-help">
+                                            <button type="button" aria-label="About possible holding" aria-describedby="holdingArrivalAlertHelp">ⓘ</button>
+                                            <p id="holdingArrivalAlertHelp" role="tooltip">One alert per Geneva arrival tracked continuously for more than 25 minutes. Tracking gaps reset the timer. Time in the area alone does not confirm holding.</p>
+                                        </div>
+                                    </div>
+                                    <div class="telegram-alert-row busy-arrival-toggle">
+                                        <label class="telegram-alert-toggle" for="goAroundAlerts">
+                                            <span>Possible go-around</span>
+                                            <input id="goAroundAlerts" type="checkbox" role="switch" aria-describedby="goAroundAlertHelp" disabled>
+                                        </label>
+                                        <div class="telegram-alert-help">
+                                            <button type="button" aria-label="About possible go-arounds" aria-describedby="goAroundAlertHelp">ⓘ</button>
+                                            <p id="goAroundAlertHelp" role="tooltip">Alerts after a low descending Geneva approach followed by a sustained climb. One alert per approach attempt; inferred from tracking, so some go-arounds may be missed.</p>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                            <button class="account-logout" id="signOut" type="button" hidden>Log out</button>
+                        </div>
+                    </details>
+                    <p class="account-status" id="accountStatus" role="status"></p>
+                </div>
+            </div>
+            <div class="header-details">
+                <p class="page-intro">Local Flightradar24 ADS-B and Mode-S feeder telemetry, live traffic, and multi-day reception history.</p>
+                <div class="data-status" id="antennaStatus" aria-live="polite">Loading antenna data…</div>
+            </div>
+        </header>
+
+        <nav class="page-nav" aria-label="Main navigation">
+            <a href="/"><span class="nav-icon" aria-hidden="true">⌖</span><span>Overview</span></a>
+            <a href="/arrivals.html"><span class="nav-icon" aria-hidden="true">✈</span><span>Arrivals</span></a>
+            <a href="/stats.html"><span class="nav-icon" aria-hidden="true">▥</span><span>Stats</span></a>
+            <a href="/weather.html"><span class="nav-icon" aria-hidden="true">☀</span><span>Weather</span></a>
+            <a href="/antenna.html" id="antennaNavLink" aria-current="page" hidden><span class="nav-icon" aria-hidden="true">◎</span><span>Antenna</span></a>
+        </nav>
+
+        <main id="antennaMain">
+            <section aria-labelledby="antennaLiveHeading">
+                <div class="section-heading">
+                    <div>
+                        <p class="eyebrow">LIVE FEEDER</p>
+                        <h2 id="antennaLiveHeading">Feeder &amp; receiver telemetry</h2>
+                    </div>
+                    <p class="last-updated">Last sample <span id="antennaLastUpdated">—</span></p>
+                </div>
+                <p class="error" id="antennaError" role="alert" hidden></p>
+                <div id="antennaLiveSummary"><p class="loading">Loading feeder telemetry…</p></div>
+            </section>
+
+            <section aria-labelledby="antennaLiveFlightsHeading" class="history-section">
+                <div class="section-heading">
+                    <div>
+                        <p class="eyebrow">REAL-TIME TRAFFIC</p>
+                        <h2 id="antennaLiveFlightsHeading">Currently received aircraft</h2>
+                    </div>
+                    <p class="arrival-count" id="antennaLiveCount">—</p>
+                </div>
+                <div id="antennaLiveFlights"><p class="loading">Loading live aircraft…</p></div>
+            </section>
+
+            <section aria-labelledby="antennaHistoryHeading">
+                <div class="section-heading">
+                    <div>
+                        <p class="eyebrow">HISTORIZED STATS</p>
+                        <h2 id="antennaHistoryHeading">Multi-day antenna statistics</h2>
+                    </div>
+                    <p class="arrival-count" id="antennaHistoryRange">—</p>
+                </div>
+                <div class="antenna-period-bar">
+                    <div class="antenna-period-buttons" role="group" aria-label="Antenna history period">
+                        <button type="button" data-antenna-days="1" data-antenna-offset="0">Today</button>
+                        <button type="button" data-antenna-days="1" data-antenna-offset="1">Yesterday</button>
+                        <button type="button" data-antenna-days="3" data-antenna-offset="0">3 days</button>
+                        <button type="button" data-antenna-days="7" data-antenna-offset="0" aria-pressed="true">7 days</button>
+                        <button type="button" data-antenna-days="30" data-antenna-offset="0">30 days</button>
+                    </div>
+                    <form class="antenna-date-range" id="antennaDateForm">
+                        <label>From <input type="date" id="antennaFrom"></label>
+                        <label>To <input type="date" id="antennaTo"></label>
+                        <button type="submit">Apply</button>
+                    </form>
+                </div>
+                <div id="antennaHistoryContent"><p class="loading">Loading historized antenna stats…</p></div>
+            </section>
+        </main>
+    </div>
+    <script src="antenna.js"></script>
+</body>
+
+</html>

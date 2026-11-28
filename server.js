@@ -8,13 +8,17 @@ loadLocalEnv();
 const aircraftHandler = require('./api/aircraft');
 const pathHistoryHandler = require('./api/path-history');
 const { createStatsHandler } = require('./api/stats');
+const { createAntennaHandler } = require('./api/antenna');
 const weatherHandler = require('./api/weather');
 const { startAircraftRefreshScheduler } = require('./lib/aircraft-service');
+const { createAntennaService } = require('./lib/antenna-service');
 const { createAuth } = require('./lib/auth');
 const { createAuthAnalytics, validWebsiteId: isValidWebsiteId } = require('./lib/auth-analytics');
 const analytics = createAuthAnalytics();
 const auth = createAuth({ analytics });
 const statsHandler = createStatsHandler({ getUser: req => auth.getUser(req) });
+const antennaService = createAntennaService();
+const antennaHandler = createAntennaHandler({ getUser: req => auth.getUser(req), service: antennaService });
 const { createTelegram } = require('./lib/telegram');
 const { createTelegramHandler } = require('./api/telegram');
 const telegram = createTelegram({ analytics });
@@ -23,6 +27,7 @@ const telegramHandler = createTelegramHandler({ auth, telegram });
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '127.0.0.1';
 const PUBLIC_DIR = path.join(__dirname, 'public');
+const ANTENNA_PAGE_PATH = path.join(PUBLIC_DIR, 'antenna.html');
 const websiteId = (process.env.UMAMI_WEBSITE_ID || '').trim();
 const validWebsiteId = isValidWebsiteId(websiteId);
 const analyticsScript = validWebsiteId
@@ -176,6 +181,20 @@ async function serveStatic(req, res, urlPathname) {
         return;
     }
 
+    const isHtml = path.extname(filePath) === '.html';
+    const user = isHtml ? auth.getUser(req) : null;
+    if (filePath === ANTENNA_PAGE_PATH && !user) {
+        res.statusCode = 401;
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store');
+        if (req.method === 'HEAD') {
+            res.end();
+            return;
+        }
+        res.end('<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Sign in required · Geneva Air Traffic</title><link rel="stylesheet" href="style.css"></head><body><div class="container"><main><section class="stats-chart"><h1>Sign in required</h1><p>Sign in with your account to view FR24 antenna statistics.</p><p><a class="theme-toggle" href="/auth/google?returnTo=%2Fantenna.html">Login</a> <a class="theme-toggle" href="/">Back to overview</a></p></section></main></div></body></html>');
+        return;
+    }
+
     try {
         const contents = await fs.readFile(filePath);
         const contentType = CONTENT_TYPES[path.extname(filePath)] || 'application/octet-stream';
@@ -189,9 +208,8 @@ async function serveStatic(req, res, urlPathname) {
             return;
         }
 
-        const user = path.extname(filePath) === '.html' ? auth.getUser(req) : null;
         const settings = user ? await auth.getSettings(req) : null;
-        const body = path.extname(filePath) === '.html'
+        const body = isHtml
             ? contents.toString('utf8').replace('<!-- UMAMI_TRACKER -->', analyticsScript)
                 .replace('<html lang="en">', `<html lang="en" data-user-id="${user ? encodeURIComponent(user.id).replace(/'/g, '%27') : ''}" data-theme-preference="${user ? settings?.theme || '' : 'auto'}">`)
             : contents;
@@ -224,6 +242,8 @@ const server = http.createServer(async (req, res) => {
             await handleApi(pathHistoryHandler, req, res);
         } else if (url.pathname === '/api/stats') {
             await handleApi(statsHandler, req, res);
+        } else if (url.pathname === '/api/antenna') {
+            await handleApi(antennaHandler, req, res);
         } else if (url.pathname === '/api/weather') {
             await handleApi(weatherHandler, req, res);
 
@@ -251,6 +271,7 @@ server.listen(PORT, HOST, () => {
     const listeningPort = typeof address === 'object' && address ? address.port : PORT;
     console.log(`Geneva Runway app listening on http://${HOST}:${listeningPort}`);
     startAircraftRefreshScheduler();
+    antennaService.startScheduler();
     void telegram.startPolling();
     telegram.startAlertScheduler();
 });
@@ -265,6 +286,7 @@ async function shutdown() {
     await Promise.all([
         telegram.stopPolling(),
         telegram.stopAlertScheduler(),
+        Promise.resolve(antennaService.stopScheduler()),
         new Promise(resolve => server.close(resolve))
     ]);
     process.exit(0);

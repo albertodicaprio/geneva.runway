@@ -8,8 +8,10 @@
     const accountName = document.getElementById('accountName');
     const profileName = document.getElementById('profileName');
     const profileEmail = document.getElementById('profileEmail');
+    const antennaNavLink = document.getElementById('antennaNavLink');
     if (!signIn || !signOut || !status || !accountMenu) return;
     accountMenu.hidden = !document.documentElement.dataset.userId;
+    if (antennaNavLink) antennaNavLink.hidden = !document.documentElement.dataset.userId;
 
     function closeMenu(restoreFocus = false) {
         accountMenu.open = false;
@@ -61,6 +63,7 @@
         signOut.hidden = !user;
         signOut.title = user ? `Signed in as ${user.name}` : '';
         accountMenu.hidden = !user;
+        if (antennaNavLink) antennaNavLink.hidden = !user;
         accountName.textContent = user?.name || 'Account';
         profileName.textContent = user?.fullName || user?.name || '—';
         profileEmail.textContent = user?.email || '—';
@@ -68,6 +71,9 @@
         if (!user) queuedTheme = null;
         if (themeToggle) themeToggle.disabled = !user || !csrfToken;
         if (changed || themeChanged) window.dispatchEvent(new Event('authchange'));
+        if (!user && document.body?.dataset?.requiresAuth === 'true') {
+            window.location?.replace?.('/');
+        }
     }
 
     async function saveTheme() {
