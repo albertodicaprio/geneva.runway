@@ -503,24 +503,62 @@ footer a:hover { text-decoration: underline; }
 .antenna-period-buttons button[aria-pressed="true"] { border-color: #165f7a; background: #165f7a; color: #fff; }
 .antenna-date-range { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: .84rem; }
 .antenna-date-range input { padding: 6px 8px; border: 1px solid #9db4c8; border-radius: 7px; background: #fff; color: #123c64; font: inherit; }
-.antenna-sector-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
-.antenna-sector-cell { padding: 10px; border: 1px solid #dce5ee; border-radius: 10px; background: #f7fbfd; font-size: .82rem; }
-.antenna-sector-cell strong { display: block; color: #123c64; font-size: .92rem; }
-.antenna-sector-cell span { display: block; color: #536c83; }
+.antenna-compass-figure { margin: 0; }
+.antenna-compass-wrap { width: min(100%, 560px); margin: 0 auto; }
+.antenna-compass { display: block; width: 100%; height: auto; overflow: visible; }
+.antenna-compass-ring { fill: none; stroke: #d4e1ea; stroke-width: 1; stroke-dasharray: 3 3; }
+.antenna-compass-ring.outer { stroke: #9fb7cc; stroke-width: 1.5; stroke-dasharray: none; }
+.antenna-compass-spoke { stroke: #e1ebf2; stroke-width: 1; }
+.antenna-compass-spoke.inter { stroke: #d0dfe9; }
+.antenna-compass-spoke.major { stroke: #b4c8d8; stroke-width: 1.25; }
+.antenna-compass-tip { fill: #536c83; }
+.antenna-compass-tip.cardinal { fill: #123c64; }
+.antenna-compass-tip.north { fill: #167a99; }
+.antenna-compass-tick { stroke: #8aa3b8; stroke-width: 1.25; }
+.antenna-compass-center-star { fill: #c3d5e4; }
+.antenna-compass-center { fill: #123c64; }
+.antenna-compass-wedge { fill: #167a99; fill-opacity: .24; stroke: #167a99; stroke-width: 1.5; stroke-linejoin: round; transition: fill-opacity .15s; }
+.antenna-compass-sector.has-data:hover .antenna-compass-wedge { fill-opacity: .42; }
+.antenna-compass-dot { fill: #165f7a; stroke: #fff; stroke-width: 1.2; }
+.antenna-compass-scale { fill: #536c83; font-size: 10px; font-weight: 650; paint-order: stroke; stroke: #fff; stroke-width: 3px; stroke-linejoin: round; }
+.antenna-compass-dir { fill: #123c64; font-size: 11.5px; font-weight: 800; }
+.antenna-compass-dir.cardinal { font-size: 12.5px; }
+.antenna-compass-dir.muted { fill: #7c95aa; font-weight: 700; }
+.antenna-compass-range { fill: #165f7a; font-size: 11px; font-weight: 750; }
+.antenna-compass-obs { fill: #536c83; font-size: 10px; font-weight: 600; }
+.antenna-compass-obs.muted { fill: #91a7ba; }
+.antenna-compass-caption { margin-top: 8px; color: #536c83; font-size: .78rem; text-align: center; }
 @media (max-width: 800px) {
     .antenna-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .antenna-telemetry-grid { grid-template-columns: 1fr; }
-    .antenna-sector-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-[data-theme="night"] .antenna-kpis > div,
-[data-theme="night"] .antenna-sector-cell { background: var(--night-inset); border-color: var(--night-border); }
+[data-theme="night"] .antenna-kpis > div { background: var(--night-inset); border-color: var(--night-border); }
 [data-theme="night"] .antenna-kpis span,
 [data-theme="night"] .antenna-kpis small,
-[data-theme="night"] .antenna-dl dt,
-[data-theme="night"] .antenna-sector-cell span { color: var(--night-muted); }
+[data-theme="night"] .antenna-dl dt { color: var(--night-muted); }
 [data-theme="night"] .antenna-kpis strong,
-[data-theme="night"] .antenna-dl dd,
-[data-theme="night"] .antenna-sector-cell strong { color: #e0eaf3; }
+[data-theme="night"] .antenna-dl dd { color: #e0eaf3; }
+[data-theme="night"] .antenna-compass-ring { stroke: var(--night-border); }
+[data-theme="night"] .antenna-compass-ring.outer { stroke: #55728c; }
+[data-theme="night"] .antenna-compass-spoke { stroke: #273d52; }
+[data-theme="night"] .antenna-compass-spoke.inter { stroke: #314a62; }
+[data-theme="night"] .antenna-compass-spoke.major { stroke: #476580; }
+[data-theme="night"] .antenna-compass-tip { fill: #7f9bb3; }
+[data-theme="night"] .antenna-compass-tip.cardinal { fill: #c6d8e8; }
+[data-theme="night"] .antenna-compass-tip.north { fill: #75c8e6; }
+[data-theme="night"] .antenna-compass-tick { stroke: #5e7a94; }
+[data-theme="night"] .antenna-compass-center-star { fill: #3b5670; }
+[data-theme="night"] .antenna-compass-center { fill: #e0eaf3; }
+[data-theme="night"] .antenna-compass-wedge { fill: #75c8e6; fill-opacity: .24; stroke: #75c8e6; }
+[data-theme="night"] .antenna-compass-sector.has-data:hover .antenna-compass-wedge { fill-opacity: .42; }
+[data-theme="night"] .antenna-compass-dot { fill: #9bd7ee; stroke: var(--night-card); }
+[data-theme="night"] .antenna-compass-scale { fill: var(--night-muted); stroke: var(--night-card); }
+[data-theme="night"] .antenna-compass-dir { fill: #e0eaf3; }
+[data-theme="night"] .antenna-compass-dir.muted { fill: #6f889f; }
+[data-theme="night"] .antenna-compass-range { fill: var(--night-accent); }
+[data-theme="night"] .antenna-compass-obs,
+[data-theme="night"] .antenna-compass-caption { color: var(--night-muted); fill: var(--night-muted); }
+[data-theme="night"] .antenna-compass-obs.muted { fill: #627a90; }
 [data-theme="night"] .antenna-dl > div { border-color: var(--night-border); }
 [data-theme="night"] .antenna-badge.ok { color: #b5f1cd; background: #214a39; }
 [data-theme="night"] .antenna-badge.warn { color: #ffe1a0; background: #554323; }

@@ -15,6 +15,7 @@ const { createAntennaService } = require('../lib/antenna-service');
 const { createAntennaHistory } = require('../lib/antenna-history');
 const { summarizeAntennaPeriod } = require('../lib/antenna-stats');
 const { createAntennaHandler } = require('../api/antenna');
+const GenevaAntenna = require('../public/antenna');
 
 const SAMPLE_MONITOR = {
     ac_map_size: '3',
@@ -363,4 +364,70 @@ test('antenna service fetches feeder endpoints sequentially with Connection: clo
     assert.equal(monitorAttempts, 2);
     assert.equal(maxConcurrentFeederCalls, 1);
     assert.ok(connectionHeaders.every(header => header === 'close'));
+});
+
+test('renderSectorCompass plots 16 compass tips, polar wedges, clean range rings, and accessible fallback table without inline styles', () => {
+    const sectors = [
+        { sector: 'ENE', samples: 1, maxRangeKm: 73.3 },
+        { sector: 'ESE', samples: 4, maxRangeKm: 76.3 },
+        { sector: 'N', samples: 0, maxRangeKm: null },
+        { sector: 'SW', samples: 2, maxRangeKm: 0 }
+    ];
+
+    const html = GenevaAntenna.renderSectorCompass(sectors);
+    assert.match(html, /<svg class="antenna-compass" viewBox="0 0 560 500" role="img"/);
+    assert.equal((html.match(/class="antenna-compass-sector/g) || []).length, 16);
+    for (const dir of ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW']) {
+        assert.match(html, new RegExp(`data-sector="${dir}"`));
+    }
+    assert.equal((html.match(/class="antenna-compass-wedge"/g) || []).length, 3);
+    assert.equal((html.match(/class="antenna-compass-dot"/g) || []).length, 3);
+    assert.match(html, /73\.3 km/);
+    assert.match(html, /1 obs/);
+    assert.match(html, /76\.3 km/);
+    assert.match(html, /4 obs/);
+    assert.match(html, /Rings at 30 · 60 · 90 km/);
+    assert.match(html, /<details class="hourly-table">\s*<summary>View sector table<\/summary>/);
+    assert.equal(/\bstyle\s*=/i.test(html), false);
+});
+
+test('renderHistory renders graphic compass only when sector observations exist and omits legacy grid', () => {
+    const makeDoc = () => {
+        const ids = ['antennaHistoryRange', 'antennaHistoryContent'];
+        const elements = Object.fromEntries(ids.map(id => [id, { textContent: '', innerHTML: '' }]));
+        return { elements, doc: { getElementById: id => elements[id] } };
+    };
+
+    const baseData = {
+        days: 7,
+        from: '2026-11-22',
+        to: '2026-11-28',
+        overview: { samples: 5, totalMessages: 100, distinctAircraft: 2, totalSessions: 2, adsbSessions: 2, modesOnlySessions: 0, peakTracked: 2, avgTracked: 1.5, maxRangeKm: 76.3, maxAltitudeFt: 30000 },
+        daily: [],
+        hourly: [],
+        dfBreakdown: [],
+        breakdowns: { total: 2 },
+        farthestFlights: [],
+        recentSessions: []
+    };
+
+    const withSectors = makeDoc();
+    GenevaAntenna.renderHistory({
+        ...baseData,
+        sectors: [
+            { sector: 'ENE', samples: 1, maxRangeKm: 73.3 },
+            { sector: 'ESE', samples: 4, maxRangeKm: 76.3 }
+        ]
+    }, withSectors.doc);
+    assert.match(withSectors.elements.antennaHistoryContent.innerHTML, /Compass Sector Reception/);
+    assert.match(withSectors.elements.antennaHistoryContent.innerHTML, /class="antenna-compass"/);
+    assert.doesNotMatch(withSectors.elements.antennaHistoryContent.innerHTML, /antenna-sector-grid/);
+
+    const withoutSectors = makeDoc();
+    GenevaAntenna.renderHistory({
+        ...baseData,
+        sectors: [{ sector: 'N', samples: 0, maxRangeKm: null }]
+    }, withoutSectors.doc);
+    assert.doesNotMatch(withoutSectors.elements.antennaHistoryContent.innerHTML, /Compass Sector Reception/);
+    assert.doesNotMatch(withoutSectors.elements.antennaHistoryContent.innerHTML, /class="antenna-compass"/);
 });

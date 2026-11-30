@@ -1,6 +1,7 @@
 const GenevaAntenna = (() => {
     const LIVE_POLL_MS = 15_000;
     const INITIAL_BAR_ITEMS = 8;
+    const COMPASS_SECTORS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
 
     function escapeHtml(value) {
         return String(value ?? '').replace(/[&<>"']/g, character => ({
@@ -220,6 +221,171 @@ const GenevaAntenna = (() => {
         </svg></div>`;
     }
 
+    function niceRingStep(rawStep) {
+        if (!Number.isFinite(rawStep) || rawStep <= 0) return 10;
+        const mag = 10 ** Math.floor(Math.log10(rawStep));
+        const norm = rawStep / mag;
+        const threshold = [1, 1.5, 2, 2.5, 3, 5, 7.5, 10].find(t => t >= norm) || 10;
+        return threshold * mag;
+    }
+
+    function formatRingKm(km) {
+        return Math.round(km * 10) % 10 === 0 ? String(Math.round(km)) : km.toFixed(1);
+    }
+
+    function renderSectorCompass(sectors) {
+        const sectorMap = new Map();
+        for (const entry of sectors || []) {
+            if (entry?.sector) sectorMap.set(entry.sector, entry);
+        }
+
+        const items = COMPASS_SECTORS.map((sector, index) => {
+            const entry = sectorMap.get(sector);
+            const samples = Number(entry?.samples) || 0;
+            const rawMax = entry?.maxRangeKm;
+            const maxRangeKm = rawMax !== null && rawMax !== undefined && Number.isFinite(Number(rawMax))
+                ? Number(rawMax)
+                : null;
+            return { sector, index, samples, maxRangeKm };
+        });
+
+        const activeItems = items.filter(item => item.samples > 0);
+        const maxKm = activeItems.reduce((max, item) => (
+            item.maxRangeKm !== null && item.maxRangeKm > max ? item.maxRangeKm : max
+        ), 0);
+        const ringStep = maxKm > 0 ? niceRingStep(maxKm / 3) : 10;
+        const scaleMaxKm = ringStep * 3;
+
+        const width = 560;
+        const height = 500;
+        const cx = 280;
+        const cy = 250;
+        const ringR = 136;
+        const labelRx = 164;
+        const labelRy = 192;
+        const polar = (r, deg) => {
+            const rad = deg * Math.PI / 180;
+            return { x: cx + r * Math.sin(rad), y: cy - r * Math.cos(rad) };
+        };
+
+        const rings = [1, 2, 3].map(stepIdx => {
+            const r = (ringR * stepIdx) / 3;
+            const cls = stepIdx === 3 ? 'antenna-compass-ring outer' : 'antenna-compass-ring';
+            return `<circle class="${cls}" cx="${cx}" cy="${cy}" r="${r.toFixed(1)}"></circle>`;
+        }).join('');
+
+        const spokes = items.map(({ index }) => {
+            const deg = index * 22.5;
+            const outer = polar(ringR, deg);
+            const cls = index % 4 === 0
+                ? 'antenna-compass-spoke major'
+                : index % 2 === 0
+                    ? 'antenna-compass-spoke inter'
+                    : 'antenna-compass-spoke minor';
+            return `<line class="${cls}" x1="${cx}" y1="${cy}" x2="${outer.x.toFixed(1)}" y2="${outer.y.toFixed(1)}"></line>`;
+        }).join('');
+
+        const sectorGroups = items.map(item => {
+            const { sector, index, samples, maxRangeKm } = item;
+            const deg = index * 22.5;
+            const rad = deg * Math.PI / 180;
+            const hasData = samples > 0;
+            const isCardinal = index % 4 === 0;
+            const isInter = index % 2 === 0 && !isCardinal;
+
+            let wedgeMarkup = '';
+            if (hasData) {
+                const wedgeR = Number.isFinite(maxRangeKm) && maxRangeKm > 0
+                    ? Math.max(8, Math.min(ringR, (maxRangeKm / scaleMaxKm) * ringR))
+                    : 8;
+                const p1 = polar(wedgeR, deg - 10.75);
+                const p2 = polar(wedgeR, deg + 10.75);
+                const dot = polar(wedgeR, deg);
+                wedgeMarkup = `<path class="antenna-compass-wedge" d="M ${cx} ${cy} L ${p1.x.toFixed(1)} ${p1.y.toFixed(1)} A ${wedgeR.toFixed(1)} ${wedgeR.toFixed(1)} 0 0 1 ${p2.x.toFixed(1)} ${p2.y.toFixed(1)} Z"></path>`
+                    + `<circle class="antenna-compass-dot" cx="${dot.x.toFixed(1)}" cy="${dot.y.toFixed(1)}" r="3"></circle>`;
+            }
+
+            let tipMarkup;
+            if (isCardinal) {
+                const tip = polar(ringR + 16, deg);
+                const b1 = polar(ringR - 1, deg - 2.4);
+                const b2 = polar(ringR - 1, deg + 2.4);
+                const tipCls = index === 0 ? 'antenna-compass-tip north' : 'antenna-compass-tip cardinal';
+                tipMarkup = `<polygon class="${tipCls}" points="${tip.x.toFixed(1)},${tip.y.toFixed(1)} ${b1.x.toFixed(1)},${b1.y.toFixed(1)} ${b2.x.toFixed(1)},${b2.y.toFixed(1)}"></polygon>`;
+            } else if (isInter) {
+                const tip = polar(ringR + 11, deg);
+                const b1 = polar(ringR - 1, deg - 1.7);
+                const b2 = polar(ringR - 1, deg + 1.7);
+                tipMarkup = `<polygon class="antenna-compass-tip inter" points="${tip.x.toFixed(1)},${tip.y.toFixed(1)} ${b1.x.toFixed(1)},${b1.y.toFixed(1)} ${b2.x.toFixed(1)},${b2.y.toFixed(1)}"></polygon>`;
+            } else {
+                const t1 = polar(ringR, deg);
+                const t2 = polar(ringR + 7, deg);
+                tipMarkup = `<line class="antenna-compass-tick" x1="${t1.x.toFixed(1)}" y1="${t1.y.toFixed(1)}" x2="${t2.x.toFixed(1)}" y2="${t2.y.toFixed(1)}"></line>`;
+            }
+
+            const textAnchor = (index === 0 || index === 8) ? 'middle' : (index < 8 ? 'start' : 'end');
+            const lx = cx + labelRx * Math.sin(rad);
+            const ly = index === 0 ? cy - 182 : index === 8 ? cy + 182 : cy - labelRy * Math.cos(rad);
+            const dirCls = isCardinal ? ' cardinal' : '';
+
+            const labelMarkup = hasData
+                ? `<text class="antenna-compass-dir${dirCls}" x="${lx.toFixed(1)}" y="${(ly - 12).toFixed(1)}" text-anchor="${textAnchor}" dominant-baseline="central">${sector}</text>`
+                    + `<text class="antenna-compass-range" x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="${textAnchor}" dominant-baseline="central">${maxRangeKm !== null ? `${maxRangeKm.toFixed(1)} km` : '—'}</text>`
+                    + `<text class="antenna-compass-obs" x="${lx.toFixed(1)}" y="${(ly + 11.5).toFixed(1)}" text-anchor="${textAnchor}" dominant-baseline="central">${fmtNum(samples)} obs</text>`
+                : `<text class="antenna-compass-dir muted${dirCls}" x="${lx.toFixed(1)}" y="${(ly - 6).toFixed(1)}" text-anchor="${textAnchor}" dominant-baseline="central">${sector}</text>`
+                    + `<text class="antenna-compass-obs muted" x="${lx.toFixed(1)}" y="${(ly + 7).toFixed(1)}" text-anchor="${textAnchor}" dominant-baseline="central">—</text>`;
+
+            const tooltip = hasData
+                ? `${sector} · Max ${maxRangeKm !== null ? `${maxRangeKm.toFixed(1)} km` : '—'} · ${fmtNum(samples)} obs`
+                : `${sector} · No observations`;
+
+            return `<g class="antenna-compass-sector${hasData ? ' has-data' : ''}" data-sector="${sector}"><title>${escapeHtml(tooltip)}</title>${wedgeMarkup}${tipMarkup}${labelMarkup}</g>`;
+        }).join('');
+
+        const starPoints = [
+            [cx, cy - 10], [cx + 3.2, cy - 3.2],
+            [cx + 10, cy], [cx + 3.2, cy + 3.2],
+            [cx, cy + 10], [cx - 3.2, cy + 3.2],
+            [cx - 10, cy], [cx - 3.2, cy - 3.2]
+        ].map(([x, y]) => `${x},${y}`).join(' ');
+        const centerHub = `<polygon class="antenna-compass-center-star" points="${starPoints}"></polygon>`
+            + `<circle class="antenna-compass-center" cx="${cx}" cy="${cy}" r="3"></circle>`;
+
+        const ringLabels = [1, 2, 3].map(stepIdx => formatRingKm(ringStep * stepIdx));
+        const scaleLabels = [1, 2, 3].map((stepIdx, idx) => {
+            const y = cy - (ringR * stepIdx) / 3 + 12;
+            return `<text class="antenna-compass-scale" x="${cx + 5}" y="${y.toFixed(1)}" text-anchor="start">${escapeHtml(ringLabels[idx])} km</text>`;
+        }).join('');
+
+        const ariaLabel = `North-up compass showing antenna reception across 16 sectors. ${activeItems.length} active sectors; maximum range ${maxKm > 0 ? `${maxKm.toFixed(1)} km` : 'not recorded'}. Exact values are in the table below.`;
+
+        const tableRows = items.map(item => `<tr>
+            <th scope="row">${escapeHtml(item.sector)}</th>
+            <td data-label="Max Range">${item.maxRangeKm !== null ? `${item.maxRangeKm.toFixed(1)} km` : '—'}</td>
+            <td data-label="Observations">${fmtNum(item.samples)}</td>
+        </tr>`).join('');
+
+        return `<figure class="antenna-compass-figure">
+            <div class="antenna-compass-wrap">
+                <svg class="antenna-compass" viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeHtml(ariaLabel)}">
+                    ${rings}
+                    ${spokes}
+                    ${sectorGroups}
+                    ${centerHub}
+                    ${scaleLabels}
+                </svg>
+            </div>
+            <figcaption class="antenna-compass-caption">Rings at ${escapeHtml(ringLabels.join(' · '))} km · Shaded sectors show max reception distance by bearing.</figcaption>
+        </figure>
+        <details class="hourly-table">
+            <summary>View sector table</summary>
+            <div class="history-table-wrap"><table class="history-table">
+                <thead><tr><th scope="col">Sector</th><th scope="col">Max Range</th><th scope="col">Observations</th></tr></thead>
+                <tbody>${tableRows}</tbody>
+            </table></div>
+        </details>`;
+    }
+
     function renderHistory(data, doc) {
         const rangeEl = doc.getElementById('antennaHistoryRange');
         const contentEl = doc.getElementById('antennaHistoryContent');
@@ -260,16 +426,10 @@ const GenevaAntenna = (() => {
         const dfTotal = dfItems.reduce((sum, item) => sum + item.count, 0);
 
         const activeSectors = (data.sectors || []).filter(s => s.samples > 0);
-        const sectorHtml = activeSectors.length ? `<section class="stats-chart">
+        const sectorHtml = activeSectors.length ? `<section class="stats-chart antenna-block-gap">
             <h2>Compass Sector Reception</h2>
             <p class="history-note">Position observations and maximum distance by azimuth from antenna.</p>
-            <div class="antenna-sector-grid">
-                ${(data.sectors || []).map(s => `<div class="antenna-sector-cell">
-                    <strong>${escapeHtml(s.sector)}</strong>
-                    <span>${s.maxRangeKm !== null ? `${s.maxRangeKm.toFixed(1)} km` : '—'}</span>
-                    <span>${fmtNum(s.samples)} obs</span>
-                </div>`).join('')}
-            </div>
+            ${renderSectorCompass(data.sectors || [])}
         </section>` : '';
 
         const b = data.breakdowns || {};
@@ -313,9 +473,10 @@ const GenevaAntenna = (() => {
                 </table></div>
             </section>
 
+            ${sectorHtml}
+
             <div class="stats-grid antenna-block-gap">
                 ${renderBarCard('Downlink Format (DF) Breakdown', `Total ${fmtNum(dfTotal)} frames`, { items: dfItems }, dfTotal || 1, item => `${fmtNum(item.count)} (${item.sharePct}%)`)}
-                ${sectorHtml}
                 ${renderBarCard('Top Airlines', `Known for ${fmtNum(b.airlines?.known)} of ${fmtNum(b.total)} sessions`, b.airlines, b.total)}
                 ${renderBarCard('Top Registered Operators', `Known for ${fmtNum(b.operators?.known)} of ${fmtNum(b.total)} sessions`, b.operators, b.total)}
                 ${renderBarCard('Top ICAO Types', `Known for ${fmtNum(b.icaoTypes?.known)} of ${fmtNum(b.total)} sessions`, b.icaoTypes, b.total)}
@@ -438,7 +599,7 @@ const GenevaAntenna = (() => {
         }, LIVE_POLL_MS);
     }
 
-    return { init, renderLive, renderHistory };
+    return { init, renderLive, renderHistory, renderSectorCompass };
 })();
 
 if (typeof document !== 'undefined') {
