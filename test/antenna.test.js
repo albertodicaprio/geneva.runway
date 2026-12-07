@@ -431,3 +431,80 @@ test('renderHistory renders graphic compass only when sector observations exist 
     assert.doesNotMatch(withoutSectors.elements.antennaHistoryContent.innerHTML, /Compass Sector Reception/);
     assert.doesNotMatch(withoutSectors.elements.antennaHistoryContent.innerHTML, /class="antenna-compass"/);
 });
+
+test('summarizeAntennaPeriod compresses airport names and merges unnamed entries with the same code', () => {
+    const summary = summarizeAntennaPeriod([
+        {
+            date: '2026-11-28',
+            telemetry: {},
+            flights: [
+                {
+                    icao24: '4b18f2',
+                    lastSeenAt: 1795900500,
+                    origin: { iata: 'CDG', name: 'Charles de Gaulle International Airport' },
+                    destination: { iata: 'FCO', name: 'Rome–Fiumicino Leonardo da Vinci International Airport' }
+                },
+                {
+                    icao24: '4b18f3',
+                    lastSeenAt: 1795900510,
+                    origin: { iata: 'CDG' },
+                    destination: { iata: 'ZRH', name: 'Zürich Airport' }
+                },
+                {
+                    icao24: '4b18f4',
+                    lastSeenAt: 1795900520,
+                    origin: { iata: 'ZRH', name: 'Zürich Airport' },
+                    destination: { iata: 'FCO' }
+                }
+            ]
+        }
+    ], 1);
+
+    assert.deepEqual(summary.breakdowns.origins, {
+        known: 3,
+        items: [
+            { name: 'CDG (Charles de Gaulle)', count: 2 },
+            { name: 'ZRH (Zürich)', count: 1 }
+        ]
+    });
+    assert.deepEqual(summary.breakdowns.destinations, {
+        known: 3,
+        items: [
+            { name: 'FCO (Rome–Fiumicino Leonardo da Vinci)', count: 2 },
+            { name: 'ZRH (Zürich)', count: 1 }
+        ]
+    });
+});
+
+test('renderHistory displays only counts in breakdown bar labels without repeating airport names', () => {
+    const ids = ['antennaHistoryRange', 'antennaHistoryContent'];
+    const elements = Object.fromEntries(ids.map(id => [id, { textContent: '', innerHTML: '' }]));
+    const doc = { getElementById: id => elements[id] };
+
+    GenevaAntenna.renderHistory({
+        days: 7,
+        from: '2026-11-22',
+        to: '2026-11-28',
+        overview: { samples: 10, totalMessages: 1000, distinctAircraft: 5, totalSessions: 300, adsbSessions: 250, modesOnlySessions: 50, peakTracked: 10, avgTracked: 5, maxRangeKm: 120, maxAltitudeFt: 38000 },
+        daily: [],
+        hourly: [],
+        sectors: [],
+        dfBreakdown: [{ df: 17, label: 'Extended Squitter', count: 500, sharePct: 100 }],
+        breakdowns: {
+            total: 300,
+            airlines: { known: 250, items: [{ name: 'easyJet', count: 120 }] },
+            origins: { known: 200, items: [{ name: 'CDG (Charles de Gaulle)', count: 150 }] },
+            destinations: { known: 200, items: [{ name: 'FCO (Rome–Fiumicino Leonardo da Vinci)', count: 239 }] }
+        },
+        farthestFlights: [],
+        recentSessions: []
+    }, doc);
+
+    const html = elements.antennaHistoryContent.innerHTML;
+    assert.match(html, /<div class="stats-bar-label"><span>CDG \(Charles de Gaulle\)<\/span><strong>150<\/strong><\/div>/);
+    assert.match(html, /<div class="stats-bar-label"><span>FCO \(Rome–Fiumicino Leonardo da Vinci\)<\/span><strong>239<\/strong><\/div>/);
+    assert.match(html, /<div class="stats-bar-label"><span>easyJet<\/span><strong>120<\/strong><\/div>/);
+    assert.match(html, /<div class="stats-bar-label"><span>DF17 · Extended Squitter<\/span><strong>500 \(100%\)<\/strong><\/div>/);
+    assert.doesNotMatch(html, /<strong>[^<]*FCO/);
+    assert.doesNotMatch(html, /<strong>[^<]*CDG/);
+});

@@ -34,7 +34,7 @@ const GenevaAntenna = (() => {
         ).join('')}</dl>`;
     }
 
-    function renderBarCard(title, note, data, total, formatter = item => `${item.name} — ${fmtNum(item.count)}`) {
+    function renderBarCard(title, note, data, total, formatter = item => fmtNum(item.count)) {
         const items = data?.items || [];
         const rows = items.map((item, index) => {
             const label = item.label || item.name;
