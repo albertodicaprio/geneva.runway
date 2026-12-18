@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { create, projectSnapshot, FETCH_INTERVAL, DISPLAY_INTERVAL } = require('../public/app');
+const { create, projectSnapshot, projectAntennaSnapshot, FETCH_INTERVAL, ANTENNA_FETCH_INTERVAL, DISPLAY_INTERVAL } = require('../public/app');
 const { projectAircraftData } = require('../lib/traffic');
 
 function fixture(now) {
@@ -237,4 +237,111 @@ test('each page renders its own data without initializing the map elsewhere', as
         if (elements.aircraftList) assert.match(elements.aircraftList.innerHTML, /ARRIVAL/);
         if (elements.flightHistory) assert.match(elements.flightHistory.innerHTML, /RECENT/);
     }
+});
+
+test('antenna polling stays idle when logged out or disabled, projects smoothly, and handles 401 and races', async () => {
+    let now = 1_000_000;
+    const urls = [];
+    let antennaEnabled = false;
+    let toggleHandler = null;
+    const antennaUpdates = [];
+    const elements = Object.fromEntries(['nextPlane', 'lastUpdated', 'dataStatus'].map(id => [id, {}]));
+    const doc = {
+        documentElement: { dataset: { userId: '' } },
+        getElementById: id => elements[id] || null,
+        addEventListener() {}
+    };
+    const antennaPayload = {
+        configured: true,
+        snapshot: {
+            capturedAt: now / 1000,
+            flights: [{
+                icao24: 'ant1', mode: 'adsb', onGround: false,
+                latitude: 46.2381, longitude: 6.1093, heading: 90,
+                speedKmh: 360, altitudeM: 2000, verticalRateFpm: -1000, lastSeenAt: now / 1000
+            }]
+        }
+    };
+    let antennaResponder = async () => ({ ok: true, status: 200, json: async () => antennaPayload });
+    const app = create({
+        document: doc,
+        now: () => now,
+        schedule() {},
+        logger: { error() {} },
+        win: { addEventListener() {} },
+        map: {
+            init() {},
+            update() {},
+            syncAuth() {},
+            isAntennaEnabled: () => antennaEnabled,
+            setAntennaToggleHandler(fn) { toggleHandler = fn; },
+            setAntennaData(value, options) { antennaUpdates.push({ value, options }); }
+        },
+        fetch: async url => {
+            urls.push(url);
+            if (url === '/api/antenna') return antennaResponder();
+            return { ok: true, status: 200, json: async () => fixture(now) };
+        }
+    });
+
+    app.start();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(urls, ['/api/aircraft']);
+
+    // Logged in but checkbox disabled: still no antenna fetch.
+    doc.documentElement.dataset.userId = 'user-1';
+    await app.tick();
+    assert.equal(urls.filter(url => url === '/api/antenna').length, 0);
+
+    // Enable checkbox: fetches immediately.
+    antennaEnabled = true;
+    toggleHandler(true);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(urls.filter(url => url === '/api/antenna').length, 1);
+    const initialLon = antennaUpdates.at(-1).value.snapshot.flights[0].longitude;
+    assert.equal(initialLon, 6.1093);
+
+    // 1s display tick projects position forward without fetching again.
+    now += DISPLAY_INTERVAL;
+    await app.tick();
+    assert.equal(urls.filter(url => url === '/api/antenna').length, 1);
+    const projected = antennaUpdates.at(-1);
+    assert.ok(projected.value.snapshot.flights[0].longitude > initialLon);
+    assert.ok(projected.value.snapshot.flights[0].altitudeM < 2000);
+    assert.equal(projected.options?.render, false);
+    assert.equal(antennaPayload.snapshot.flights[0].longitude, 6.1093);
+
+    // After ANTENNA_FETCH_INTERVAL, polls again.
+    now += ANTENNA_FETCH_INTERVAL;
+    await app.tick();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(urls.filter(url => url === '/api/antenna').length, 2);
+
+    // In-flight race: unchecking while fetching discards the response.
+    let resolveInFlight;
+    antennaResponder = () => new Promise(resolve => { resolveInFlight = resolve; });
+    now += ANTENNA_FETCH_INTERVAL;
+    const race = app.pollAntenna();
+    antennaEnabled = false;
+    toggleHandler(false);
+    const updatesAfterClear = antennaUpdates.length;
+    assert.equal(antennaUpdates.at(-1).value, null);
+    resolveInFlight({ ok: true, status: 200, json: async () => antennaPayload });
+    await race;
+    assert.equal(antennaUpdates.length, updatesAfterClear);
+
+    // 401 clears antenna data and stops polling until re-enabled.
+    antennaEnabled = true;
+    toggleHandler(true);
+    antennaResponder = async () => ({ ok: false, status: 401, json: async () => ({}) });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(antennaUpdates.at(-1).value, null);
+    const countAfter401 = urls.filter(url => url === '/api/antenna').length;
+    now += ANTENNA_FETCH_INTERVAL * 2;
+    await app.tick();
+    assert.equal(urls.filter(url => url === '/api/antenna').length, countAfter401);
+
+    // Pure projection sanity check.
+    const unchanged = projectAntennaSnapshot({ snapshot: { flights: [{ icao24: 'm', mode: 'modes', onGround: false }] } }, now);
+    assert.equal(unchanged.snapshot.flights[0].icao24, 'm');
 });

@@ -9,9 +9,11 @@
     const profileName = document.getElementById('profileName');
     const profileEmail = document.getElementById('profileEmail');
     const antennaNavLink = document.getElementById('antennaNavLink');
+    const antennaTrafficControl = document.getElementById('antennaTrafficControl');
     if (!signIn || !signOut || !status || !accountMenu) return;
     accountMenu.hidden = !document.documentElement.dataset.userId;
     if (antennaNavLink) antennaNavLink.hidden = !document.documentElement.dataset.userId;
+    if (antennaTrafficControl) antennaTrafficControl.hidden = !document.documentElement.dataset.userId;
 
     function closeMenu(restoreFocus = false) {
         accountMenu.open = false;
@@ -64,6 +66,7 @@
         signOut.title = user ? `Signed in as ${user.name}` : '';
         accountMenu.hidden = !user;
         if (antennaNavLink) antennaNavLink.hidden = !user;
+        if (antennaTrafficControl) antennaTrafficControl.hidden = !user;
         accountName.textContent = user?.name || 'Account';
         profileName.textContent = user?.fullName || user?.name || '—';
         profileEmail.textContent = user?.email || '—';

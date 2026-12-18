@@ -1,7 +1,9 @@
 /* Fetch and display coordination for the browser modules. */
 const GenevaApp = (() => {
     const API_ENDPOINT = '/api/aircraft';
+    const ANTENNA_API_ENDPOINT = '/api/antenna';
     const FETCH_INTERVAL = 30_000;
+    const ANTENNA_FETCH_INTERVAL = 15_000;
     const DISPLAY_INTERVAL = 1_000;
     const cardModule = typeof AircraftCard !== 'undefined' ? AircraftCard : require('./aircraft-card');
     const mapModule = typeof AircraftMap !== 'undefined' ? AircraftMap : require('./aircraft-map');
@@ -66,24 +68,53 @@ const GenevaApp = (() => {
         };
     }
 
+    function projectAntennaSnapshot(antennaData, now) {
+        const snapshot = antennaData?.snapshot;
+        const flights = snapshot?.flights;
+        if (!Array.isArray(flights)) return antennaData;
+        const nowSeconds = Math.floor(now / 1000);
+        const projectedFlights = flights.map(flight => {
+            if (!flight || flight.mode !== 'adsb' || flight.onGround) return flight;
+            const seenAt = Number.isFinite(flight.lastSeenAt) ? flight.lastSeenAt
+                : Number.isFinite(snapshot.capturedAt) ? snapshot.capturedAt : null;
+            if (!Number.isFinite(seenAt)) return flight;
+            const elapsed = Math.min(60, Math.max(0, nowSeconds - seenAt));
+            if (!elapsed) return flight;
+            const velocity = Number.isFinite(flight.speedKmh) ? flight.speedKmh / 3.6
+                : Number.isFinite(flight.speedKt) ? flight.speedKt * 0.514444 : null;
+            const position = projectPosition(flight.latitude, flight.longitude, flight.heading, velocity, elapsed);
+            const verticalRate = Number.isFinite(flight.verticalRateFpm) ? flight.verticalRateFpm * 0.00508 : null;
+            const altitudeM = Number.isFinite(flight.altitudeM) && Number.isFinite(verticalRate)
+                ? Math.max(0, flight.altitudeM + verticalRate * elapsed) : flight.altitudeM;
+            return { ...flight, ...position, altitudeM };
+        });
+        return { ...antennaData, snapshot: { ...snapshot, flights: projectedFlights } };
+    }
+
     function historyTime(aircraft) {
         // Older cached records predate disappearedAt and use the same two-hour retention.
         return Number.isFinite(aircraft.disappearedAt) ? aircraft.disappearedAt : aircraft.expiresAt - 2 * 60 * 60;
     }
 
     function create({ document, fetch, storage, now = Date.now, schedule = setInterval,
-        logger = console, card = cardModule, map = mapModule.create({ document, storage, now }) }) {
+        logger = console, card = cardModule, map = mapModule.create({ document, storage, now }),
+        win = typeof window !== 'undefined' ? window : null }) {
         const hasOverview = Boolean(document.getElementById('nextPlane'));
         const hasArrivals = Boolean(document.getElementById('aircraftList'));
         const hasHistory = Boolean(document.getElementById('flightHistory'));
         let snapshot = null;
         let displayedSnapshot = null;
+        let antennaSnapshot = null;
         let isFetching = false;
+        let isFetchingAntenna = false;
         let rateLimitResetTime = 0;
         let nextRequestAt = 0;
+        let nextAntennaRequestAt = 0;
         let started = false;
         const timeline = hasOverview && typeof MapHistory !== 'undefined'
             ? MapHistory.create({ document, fetch, map, now }) : null;
+        const isSignedIn = () => Boolean(document.documentElement?.dataset?.userId);
+        const wantsAntenna = () => Boolean(hasOverview && isSignedIn() && map.isAntennaEnabled?.());
 
         function arrivals() {
             return Array.isArray(displayedSnapshot?.aircraft) ? displayedSnapshot.aircraft : [];
@@ -148,10 +179,15 @@ const GenevaApp = (() => {
 
         function updateTimeSensitive() {
             timeline?.tick();
-            if (!snapshot) return;
+            const hasLiveAntenna = Boolean(hasOverview && antennaSnapshot && wantsAntenna());
+            if (!snapshot) {
+                if (hasLiveAntenna) map.setAntennaData?.(projectAntennaSnapshot(antennaSnapshot, now()));
+                return;
+            }
             displayedSnapshot = projectSnapshot(snapshot, now());
             updateStatus();
             updateFlightHistory();
+            if (hasLiveAntenna) map.setAntennaData?.(projectAntennaSnapshot(antennaSnapshot, now()), { render: false });
             if (hasOverview) map.update(displayedSnapshot);
         }
 
@@ -192,8 +228,34 @@ const GenevaApp = (() => {
             }
         }
 
+        async function pollAntenna() {
+            if (isFetchingAntenna || !wantsAntenna()) return;
+            isFetchingAntenna = true;
+            try {
+                const response = await fetch(ANTENNA_API_ENDPOINT, { cache: 'no-store' });
+                if (response.status === 401) {
+                    antennaSnapshot = null;
+                    map.setAntennaData?.(null);
+                    nextAntennaRequestAt = Infinity;
+                    return;
+                }
+                if (!response.ok) throw new Error(`HTTP error ${response.status}`);
+                const data = await response.json();
+                if (!wantsAntenna()) return;
+                antennaSnapshot = data;
+                map.setAntennaData?.(projectAntennaSnapshot(antennaSnapshot, now()));
+                nextAntennaRequestAt = now() + ANTENNA_FETCH_INTERVAL;
+            } catch (error) {
+                logger.error('Error fetching antenna data:', error);
+                nextAntennaRequestAt = now() + ANTENNA_FETCH_INTERVAL;
+            } finally {
+                isFetchingAntenna = false;
+            }
+        }
+
         function tick() {
             updateTimeSensitive();
+            if (wantsAntenna() && now() >= nextAntennaRequestAt) void pollAntenna();
             if (now() >= nextRequestAt) return poll();
         }
 
@@ -201,16 +263,28 @@ const GenevaApp = (() => {
             if (started) return;
             started = true;
             document.addEventListener('error', card.handlePhotoError, true);
-            if (hasOverview) map.init();
+            if (hasOverview) {
+                map.setAntennaToggleHandler?.(enabled => {
+                    if (enabled) {
+                        nextAntennaRequestAt = 0;
+                        void pollAntenna();
+                    } else {
+                        antennaSnapshot = null;
+                        map.setAntennaData?.(null);
+                    }
+                });
+                win?.addEventListener?.('authchange', () => { map.syncAuth?.(); });
+                map.init();
+            }
             timeline?.init();
             poll();
             schedule(tick, DISPLAY_INTERVAL);
         }
 
-        return { start, poll, tick, updateTimeSensitive, get snapshot() { return snapshot; } };
+        return { start, poll, pollAntenna, tick, updateTimeSensitive, get snapshot() { return snapshot; } };
     }
 
-    return { create, projectSnapshot, FETCH_INTERVAL, DISPLAY_INTERVAL };
+    return { create, projectSnapshot, projectAntennaSnapshot, FETCH_INTERVAL, ANTENNA_FETCH_INTERVAL, DISPLAY_INTERVAL };
 })();
 
 if (typeof module !== 'undefined') module.exports = GenevaApp;

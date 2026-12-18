@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const card = require('../public/aircraft-card');
-const { create, mapMarker, mapPath, mapPosition, trailTimeAt } = require('../public/aircraft-map');
+const { create, mapMarker, mapPath, mapPosition, trailTimeAt, isGenevaArrival, normalizeAntennaFlight, createArrivalColor } = require('../public/aircraft-map');
 
 const aircraft = (icao24, extra = {}) => ({
     icao24, callsign: icao24, latitude: 46.3, longitude: 6.2, altitude: 10000,
@@ -10,16 +10,18 @@ const aircraft = (icao24, extra = {}) => ({
     ...extra
 });
 
-function makeDocument() {
+function makeDocument(userId = '') {
     const ids = ['mapPaths', 'mapMarkers', 'showArrivals', 'showGeneralTraffic', 'showDepartures',
+        'antennaTrafficControl', 'showAntennaTraffic',
         'mapAircraftDetails', 'mapDetailsHeading', 'mapDetailsAirline', 'mapDetailsModel',
         'mapDetailsOrigin', 'mapDetailsPhoto', 'mapDetailsDestination', 'mapDetailsSpeed',
         'mapDetailsAltitude', 'mapDetailsBearing', 'closeMapDetails', 'mapSection'];
     const elements = Object.fromEntries(ids.map(id => [id, {
+        hidden: id === 'antennaTrafficControl',
         dataset: {}, handlers: {}, addEventListener(event, handler) { this.handlers[event] = handler; },
         querySelectorAll() { return this.markers || []; }
     }]));
-    return { elements, document: { activeElement: null, getElementById: id => elements[id] } };
+    return { elements, document: { activeElement: null, documentElement: { dataset: { userId } }, getElementById: id => elements[id] } };
 }
 
 function selectEvent(id, key) {
@@ -353,4 +355,166 @@ test('repeated historical positions do not create dots or sharp joins in a turni
     assert.equal(mapPath(aircraft('STILL', { track: { color: 'purple', points: [
         { latitude: 46.3, longitude: 6.2 }
     ] } }), true), '');
+});
+
+test('mapMarker adds glow halo, class, and accessible label for antenna-seen planes while keeping colors', () => {
+    const plain = mapMarker(aircraft('PLAIN', { track: { color: 'hsl(90, 90%, 45%)', points: [] } }), null, 'departure');
+    assert.doesNotMatch(plain, /map-antenna-aircraft|map-antenna-halo|seen by antenna/);
+
+    const glowing = mapMarker(aircraft('ANT', { track: { color: 'hsl(90, 90%, 45%)', points: [] } }), null, 'departure', true);
+    assert.match(glowing, /class="map-aircraft map-departure-aircraft map-antenna-aircraft"/);
+    assert.match(glowing, /fill="hsl\(90, 90%, 45%\)"/);
+    assert.match(glowing, /<circle class="map-antenna-halo" r="28" fill="url\(#antennaGlow\)" aria-hidden="true"><\/circle>/);
+    assert.match(glowing, /aria-label="ANT, 10,000 m, seen by antenna/);
+});
+
+test('antenna layer is hidden and blocked for logged-out users', () => {
+    const { document, elements } = makeDocument('');
+    const storageData = {};
+    const map = create({ document, storage: {
+        getItem: key => storageData[key] ?? null,
+        setItem: (key, value) => { storageData[key] = value; }
+    } });
+    map.init();
+    assert.equal(elements.antennaTrafficControl.hidden, true);
+    assert.equal(elements.showAntennaTraffic.checked, false);
+    assert.equal(map.isAntennaEnabled(), false);
+
+    map.setLayer('antenna', true);
+    assert.equal(map.isAntennaEnabled(), false);
+    assert.equal(elements.showAntennaTraffic.checked, false);
+
+    map.setAntennaData({ snapshot: { flights: [
+        { icao24: 'abc123', callsign: 'ONLYANT', mode: 'adsb', onGround: false, latitude: 46.3, longitude: 6.2, altitudeM: 2000, heading: 90 }
+    ] } });
+    map.update({ aircraft: [aircraft('ARR1')] });
+    assert.doesNotMatch(elements.mapMarkers.innerHTML, /ONLYANT|map-antenna-aircraft/);
+});
+
+test('logged-in additive antenna layer highlights OpenSky matches including Mode-S and persists separately', () => {
+    const { document, elements } = makeDocument('user-1');
+    const storageData = { 'geneva-map-antenna:user-1': 'true' };
+    const map = create({ document, storage: {
+        getItem: key => storageData[key] ?? null,
+        setItem: (key, value) => { storageData[key] = value; }
+    } });
+    map.init();
+    assert.equal(elements.antennaTrafficControl.hidden, false);
+    assert.equal(elements.showAntennaTraffic.checked, true);
+    assert.equal(map.isAntennaEnabled(), true);
+
+    // Disable all three OpenSky category checkboxes; antenna-seen planes should still appear with glow.
+    elements.showArrivals.checked = false;
+    elements.showArrivals.handlers.change();
+    elements.showGeneralTraffic.checked = false;
+    elements.showGeneralTraffic.handlers.change();
+    elements.showDepartures.checked = false;
+    elements.showDepartures.handlers.change();
+    assert.deepEqual(JSON.parse(storageData['geneva-map-layers']), { arrivals: false, general: false, departures: false });
+
+    map.setAntennaData({ snapshot: { flights: [
+        { icao24: 'ARRSEEN', mode: 'modes', onGround: false, latitude: null, longitude: null },
+        { icao24: 'depseen', mode: 'adsb', onGround: false, latitude: 46.3, longitude: 6.2, altitudeM: 2500 },
+        { icao24: 'genseen', mode: 'modes', onGround: false, latitude: null, longitude: null }
+    ] } });
+    map.update({
+        aircraft: [
+            aircraft('arrseen', { callsign: 'ARR_SEEN', track: { color: 'hsl(120, 90%, 45%)', points: [] } }),
+            aircraft('arrhidden', { callsign: 'ARR_HIDDEN' })
+        ],
+        generalTraffic: [
+            aircraft('DEPSEEN', { callsign: 'DEP_SEEN', route: { origin: { iata_code: 'GVA' } } }),
+            aircraft('GENSEEN', { callsign: 'GEN_SEEN', route: { origin: { iata_code: 'LHR' }, destination: { iata_code: 'ZRH' } } }),
+            aircraft('GENHIDDEN', { callsign: 'GEN_HIDDEN' })
+        ]
+    });
+
+    assert.match(elements.mapMarkers.innerHTML, /ARR_SEEN/);
+    assert.match(elements.mapMarkers.innerHTML, /DEP_SEEN/);
+    assert.match(elements.mapMarkers.innerHTML, /GEN_SEEN/);
+    assert.doesNotMatch(elements.mapMarkers.innerHTML, /ARR_HIDDEN|GEN_HIDDEN/);
+    assert.equal((elements.mapMarkers.innerHTML.match(/map-antenna-aircraft/g) || []).length, 3);
+    assert.match(elements.mapMarkers.innerHTML, /map-departure-aircraft map-antenna-aircraft/);
+    assert.match(elements.mapMarkers.innerHTML, /map-general-aircraft map-antenna-aircraft/);
+    assert.match(elements.mapMarkers.innerHTML, /fill="hsl\(120, 90%, 45%\)"/);
+
+    // Toggle off and verify persistence key is per-account.
+    elements.showAntennaTraffic.checked = false;
+    elements.showAntennaTraffic.handlers.change();
+    assert.equal(storageData['geneva-map-antenna:user-1'], 'false');
+    assert.match(elements.mapMarkers.innerHTML, /Select a traffic layer/);
+});
+
+test('antenna-only ADS-B planes classify colors, deduplicate against OpenSky, ignore Mode-S/ground, and open details', () => {
+    assert.equal(isGenevaArrival({ route: { destination: { iata_code: 'GVA' } }, altitudeM: 6000 }), true);
+    assert.equal(isGenevaArrival({ route: { destination: { icao_code: 'lsgg' } }, altitudeM: 7500 }), false);
+    assert.equal(isGenevaArrival({ route: { destination: { iata_code: 'ZRH' } }, altitudeM: 2000 }), false);
+    assert.equal(normalizeAntennaFlight({ icao24: 'MODES1', mode: 'modes', onGround: false, latitude: 46.3, longitude: 6.2 }), null);
+    assert.equal(normalizeAntennaFlight({ icao24: 'GND1', mode: 'adsb', onGround: true, latitude: 46.3, longitude: 6.2 }), null);
+
+    const { document, elements } = makeDocument('user-1');
+    const map = create({ document });
+    map.init();
+    map.setLayer('arrivals', false);
+    map.setLayer('antenna', true);
+
+    map.setAntennaData({ snapshot: { flights: [
+        { icao24: 'DUP1', callsign: 'DUP_ANT', mode: 'adsb', onGround: false, latitude: 46.3, longitude: 6.2, altitudeM: 2000 },
+        { icao24: 'ANTARR', callsign: 'ANT_ARR', mode: 'adsb', onGround: false, latitude: 46.31, longitude: 6.21, altitudeM: 3000, speedKmh: 360, heading: 220,
+            route: { origin: { iata_code: 'LHR' }, destination: { iata_code: 'GVA' } } },
+        { icao24: 'ANTDEP', callsign: 'ANT_DEP', mode: 'adsb', onGround: false, latitude: 46.32, longitude: 6.22, altitudeM: 1800, speedKt: 200, heading: 40,
+            route: { origin: { icao_code: 'LSGG' }, destination: { iata_code: 'CDG' } } },
+        { icao24: 'ANTGEN', callsign: 'ANT_GEN', mode: 'adsb', onGround: false, latitude: 46.33, longitude: 6.23, altitudeM: 9000, heading: 90,
+            route: { origin: { iata_code: 'MXP' }, destination: { iata_code: 'FRA' } } },
+        { icao24: 'MODES2', callsign: 'MODE_S', mode: 'modes', onGround: false, latitude: null, longitude: null },
+        { icao24: 'GROUND', callsign: 'ON_GND', mode: 'adsb', onGround: true, latitude: 46.24, longitude: 6.11 }
+    ] } });
+    map.update({ aircraft: [aircraft('dup1', { callsign: 'DUP_OSKY' })], generalTraffic: [] });
+
+    assert.equal((elements.mapMarkers.innerHTML.match(/data-aircraft-id="dup1"/gi) || []).length, 1);
+    assert.match(elements.mapMarkers.innerHTML, /DUP_OSKY/);
+    assert.doesNotMatch(elements.mapMarkers.innerHTML, /DUP_ANT|MODE_S|ON_GND/);
+    assert.match(elements.mapMarkers.innerHTML, new RegExp(`fill="${createArrivalColor('antarr').replace(/[()]/g, '\\$&')}"`));
+    assert.match(elements.mapMarkers.innerHTML, /map-departure-aircraft map-antenna-aircraft/);
+    assert.match(elements.mapMarkers.innerHTML, /map-general-aircraft map-antenna-aircraft/);
+    // No trails generated for antenna-only planes.
+    assert.doesNotMatch(elements.mapPaths.innerHTML, /antarr|antdep|antgen/i);
+
+    elements.mapMarkers.handlers.click(selectEvent('antarr'));
+    assert.equal(elements.mapAircraftDetails.hidden, false);
+    assert.equal(elements.mapDetailsHeading.textContent, 'ANT_ARR');
+    assert.equal(elements.mapDetailsSpeed.textContent, '360 km/h');
+    assert.equal(elements.mapDetailsAltitude.textContent, '3,000 m');
+
+    // Selection persists case-insensitively if the plane joins OpenSky.
+    map.update({ aircraft: [aircraft('ANTARR', { callsign: 'ANT_ARR_OSKY', altitude: 2800 })], generalTraffic: [] });
+    assert.equal(elements.mapAircraftDetails.hidden, false);
+    assert.equal(elements.mapDetailsHeading.textContent, 'ANT_ARR_OSKY');
+});
+
+test('history mode hides live antenna planes and glow, and sign-out clears them', () => {
+    const { document, elements } = makeDocument('user-1');
+    const map = create({ document });
+    map.init();
+    map.setLayer('arrivals', false);
+    map.setLayer('antenna', true);
+    map.setAntennaData({ snapshot: { flights: [
+        { icao24: 'ANT1', callsign: 'ANT_LIVE', mode: 'adsb', onGround: false, latitude: 46.3, longitude: 6.2, altitudeM: 2500, heading: 90 }
+    ] } });
+    map.update({ aircraft: [] });
+    assert.match(elements.mapMarkers.innerHTML, /ANT_LIVE/);
+
+    map.setHistory({ historical: true, aircraft: [], generalTraffic: [] });
+    assert.doesNotMatch(elements.mapMarkers.innerHTML, /ANT_LIVE|map-antenna-aircraft/);
+    assert.match(elements.mapMarkers.innerHTML, /Live antenna traffic is only shown on the live map/);
+
+    map.setHistory(null);
+    assert.match(elements.mapMarkers.innerHTML, /ANT_LIVE/);
+
+    document.documentElement.dataset.userId = '';
+    map.syncAuth();
+    assert.equal(elements.antennaTrafficControl.hidden, true);
+    assert.equal(elements.showAntennaTraffic.checked, false);
+    assert.equal(map.isAntennaEnabled(), false);
+    assert.doesNotMatch(elements.mapMarkers.innerHTML, /ANT_LIVE|map-antenna-aircraft/);
 });

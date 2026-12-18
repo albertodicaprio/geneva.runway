@@ -257,6 +257,7 @@ footer a:hover { text-decoration: underline; }
 .map-controls { display: flex; flex-wrap: wrap; gap: 12px 24px; margin: 0 0 16px; padding: 0; border: 0; }
 .map-controls legend { margin-bottom: 8px; color: #47637f; font-size: .86rem; font-weight: 750; }
 .map-controls label { display: flex; align-items: center; gap: 8px; min-height: 32px; cursor: pointer; font-size: .86rem; }
+.map-controls label[hidden] { display: none; }
 .map-controls input { width: 18px; height: 18px; accent-color: #165f7a; }
 .general-traffic-swatch { width: 22px; height: 5px; border-radius: 3px; background: #00bfff; opacity: .55; }
 .map-general-path { stroke: #00bfff; opacity: .55; }
@@ -264,6 +265,12 @@ footer a:hover { text-decoration: underline; }
 .departure-traffic-swatch { width: 22px; height: 5px; border-radius: 3px; background: #ff0000; opacity: .55; }
 .map-departure-path { stroke: #ff0000; opacity: .55; }
 .map-departure-aircraft .map-aircraft-icon { fill: #8a0303; }
+.antenna-traffic-swatch { width: 12px; height: 12px; border-radius: 50%; background: #ffd54f; box-shadow: 0 0 6px 2px rgba(255, 179, 0, .9); }
+.antenna-glow-inner { stop-color: #ffd54f; stop-opacity: .9; }
+.antenna-glow-mid { stop-color: #ff9f00; stop-opacity: .45; }
+.antenna-glow-outer { stop-color: #ff9f00; stop-opacity: 0; }
+.map-antenna-halo { pointer-events: none; }
+.map-antenna-aircraft .map-aircraft-icon { filter: drop-shadow(0 0 6px rgba(255, 179, 0, .95)) drop-shadow(0 0 14px rgba(255, 145, 0, .75)); }
 
 .map-aircraft:focus-visible .map-aircraft-icon, .map-aircraft[aria-expanded="true"] .map-aircraft-icon { stroke: #102d48; stroke-width: 4px; }
 .map-details { margin-top: 12px; }
@@ -413,6 +420,9 @@ footer a:hover { text-decoration: underline; }
 [data-theme="night"] .aircraft-map > img { filter: brightness(.55) saturate(.65); }
 [data-theme="night"] .map-aircraft-label { fill: #f0f7ff; stroke: #142334; }
 [data-theme="night"] .map-empty { fill: #f0f7ff; }
+[data-theme="night"] .antenna-glow-inner { stop-color: #ffe082; stop-opacity: .95; }
+[data-theme="night"] .antenna-glow-mid { stop-color: #ffb300; stop-opacity: .55; }
+[data-theme="night"] .map-antenna-aircraft .map-aircraft-icon { filter: drop-shadow(0 0 7px rgba(255, 213, 79, .95)) drop-shadow(0 0 16px rgba(255, 160, 0, .85)); }
 
 @media (max-width: 700px) {
     [data-theme="night"] .history-section .history-table-wrap { background: transparent; }
