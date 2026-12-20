@@ -206,7 +206,15 @@ section { border: 1px solid #dce5ee; border-radius: 18px; padding: 26px; backgro
 .map-timeline button:disabled { opacity: .45; cursor: default; }
 #mapHistoryPlay[aria-pressed="true"] { background: #2878b5; border-color: #2878b5; color: #fff; }
 #mapHistoryPlay[aria-pressed="true"]:hover:not(:disabled), #mapHistoryPlay[aria-pressed="true"]:focus-visible:not(:disabled) { background: #1f6398; border-color: #1f6398; }
-#mapHistorySpeed { font-variant-numeric: tabular-nums; min-width: 48px; }
+.map-history-speed { position: relative; display: inline-grid; grid-template-columns: 1fr 1fr; min-width: 122px; border: 1px solid #9fb4c8; border-radius: 8px; overflow: hidden; }
+.map-history-speed[data-disabled="true"] .map-history-speed-value { opacity: .45; }
+.map-history-speed button { display: flex; align-items: center; min-height: 36px; padding: 8px 10px; border: 0; border-radius: 0; font-size: .95rem; font-weight: 700; line-height: 1; }
+.map-history-speed button:focus-visible { outline: 2px solid #2878b5; outline-offset: -2px; }
+.map-history-speed .speed-slower { justify-content: flex-start; border-right: 1px solid rgba(120, 145, 168, .38); background: rgba(210, 65, 65, .13); }
+.map-history-speed .speed-slower:hover:not(:disabled), .map-history-speed .speed-slower:focus-visible:not(:disabled) { background: rgba(210, 65, 65, .24); }
+.map-history-speed .speed-faster { justify-content: flex-end; background: rgba(38, 160, 92, .14); }
+.map-history-speed .speed-faster:hover:not(:disabled), .map-history-speed .speed-faster:focus-visible:not(:disabled) { background: rgba(38, 160, 92, .25); }
+.map-history-speed-value { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; font-size: .84rem; font-weight: 700; font-variant-numeric: tabular-nums; }
 .map-timeline-steps { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; margin: 12px 0 10px; }
 .map-timeline-steps button { min-height: 40px; padding: 8px 4px; font-size: .84rem; font-weight: 600; font-variant-numeric: tabular-nums; }
 .map-timeline .history-note:last-child { margin-bottom: 0; }
@@ -391,8 +399,14 @@ footer a:hover { text-decoration: underline; }
 
 [data-theme="night"] section { background: var(--night-panel); border-color: var(--night-border); box-shadow: none; }
 [data-theme="night"] :is(.weather-day, .arrival-card, .history-table-wrap, .stats-chart, .stats-date-picker, .stats-filter input) { background: var(--night-card); border-color: var(--night-border); }
-[data-theme="night"] :is(.history-table th, .history-table td, .aircraft-map, .map-timeline, .map-timeline button) { border-color: var(--night-border); }
+[data-theme="night"] :is(.history-table th, .history-table td, .aircraft-map, .map-timeline, .map-timeline button, .map-history-speed) { border-color: var(--night-border); }
 [data-theme="night"] .map-timeline button:hover:not(:disabled), [data-theme="night"] .map-timeline button:focus-visible:not(:disabled) { background: var(--night-inset); border-color: var(--night-accent); }
+[data-theme="night"] .map-history-speed button { border: 0; }
+[data-theme="night"] .map-history-speed button:focus-visible { outline-color: var(--night-accent); }
+[data-theme="night"] .map-history-speed .speed-slower { border-right: 1px solid rgba(155, 215, 238, .24); background: rgba(235, 95, 95, .18); }
+[data-theme="night"] .map-history-speed .speed-slower:hover:not(:disabled), [data-theme="night"] .map-history-speed .speed-slower:focus-visible:not(:disabled) { background: rgba(235, 95, 95, .30); border-right-color: rgba(155, 215, 238, .24); }
+[data-theme="night"] .map-history-speed .speed-faster { background: rgba(65, 195, 120, .18); }
+[data-theme="night"] .map-history-speed .speed-faster:hover:not(:disabled), [data-theme="night"] .map-history-speed .speed-faster:focus-visible:not(:disabled) { background: rgba(65, 195, 120, .30); }
 [data-theme="night"] #mapHistoryPlay[aria-pressed="true"] { background: #28647b; border-color: #75c8e6; color: #f6fbff; }
 [data-theme="night"] #mapHistoryPlay[aria-pressed="true"]:hover:not(:disabled), [data-theme="night"] #mapHistoryPlay[aria-pressed="true"]:focus-visible:not(:disabled) { background: #317690; border-color: #75c8e6; }
 [data-theme="night"] :is(.history-table thead, .stats-totals > div, .stats-filter, .hourly-options, .model-toggle, .stats-calendar-header button, .map-details button, .card-photo-wrap) { background: var(--night-inset); }

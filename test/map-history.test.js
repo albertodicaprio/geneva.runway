@@ -35,7 +35,9 @@ function fixture({ nowMs = 100020000 } = {}) {
         getAttribute(name) { return name === 'data-history-step' ? String(offset) : null; }
     }));
     const elements = Object.fromEntries(['mapHistoryTime', 'mapHistoryStatus', 'mapHistoryLive', 'mapHistoryPlay',
-        'mapHistorySpeed', 'mapHistoryEarliest', 'mapHistoryLatest', 'mapMode', 'mapPositionNote'].map(id => [id, {
+        'mapHistorySpeed', 'mapHistorySpeedDown', 'mapHistorySpeedUp', 'mapHistorySpeedValue',
+        'mapHistoryEarliest', 'mapHistoryLatest', 'mapMode', 'mapPositionNote'].map(id => [id, {
+        dataset: {},
         handlers: {},
         disabled: false,
         addEventListener(event, handler) { this.handlers[event] = handler; },
@@ -298,9 +300,11 @@ test('replay advances smoothly with speed toggle, clamps frame deltas, pauses in
     const f = fixture({ nowMs: 100020000 });
     f.timeline.init();
     await f.resolve(0, { availableFrom: 99000, availableTo: 100020, dayStart: 99000, paused: false });
-    // Replay and speed are disabled in Live mode.
+    // Replay and speed stepper are disabled in Live mode.
     assert.equal(f.elements.mapHistoryPlay.disabled, true);
-    assert.equal(f.elements.mapHistorySpeed.disabled, true);
+    assert.equal(f.elements.mapHistorySpeed.dataset.disabled, 'true');
+    assert.equal(f.elements.mapHistorySpeedDown.disabled, true);
+    assert.equal(f.elements.mapHistorySpeedUp.disabled, true);
 
     const archive = makeArchive({
         availableFrom: 99000,
@@ -322,8 +326,10 @@ test('replay advances smoothly with speed toggle, clamps frame deltas, pauses in
     await f.select(99900);
     await f.resolve(1, archive);
     assert.equal(f.elements.mapHistoryPlay.disabled, false);
-    assert.equal(f.elements.mapHistorySpeed.disabled, false);
-    assert.equal(f.elements.mapHistorySpeed.textContent, '60×');
+    assert.equal(f.elements.mapHistorySpeed.dataset.disabled, 'false');
+    assert.equal(f.elements.mapHistorySpeedDown.disabled, false);
+    assert.equal(f.elements.mapHistorySpeedUp.disabled, false);
+    assert.equal(f.elements.mapHistorySpeedValue.textContent, '60×');
 
     // Start replay at default 60x.
     f.elements.mapHistoryPlay.handlers.click();
@@ -342,19 +348,28 @@ test('replay advances smoothly with speed toggle, clamps frame deltas, pauses in
     assert.equal(f.elements.mapHistoryPlay['aria-pressed'], 'true');
     assert.equal(Number(f.elements.mapHistoryTime.value), 99900);
 
-    // Cycle speed 60x -> 180x without pausing playback.
-    f.elements.mapHistorySpeed.handlers.click();
-    assert.equal(f.elements.mapHistorySpeed.textContent, '180×');
+    // Increase speed in 30x steps without pausing playback (60x -> 120x).
+    f.elements.mapHistorySpeedUp.handlers.click();
+    assert.equal(f.elements.mapHistorySpeedValue.textContent, '90×');
+    f.elements.mapHistorySpeedUp.handlers.click();
+    assert.equal(f.elements.mapHistorySpeedValue.textContent, '120×');
     assert.equal(f.elements.mapHistoryPlay['aria-pressed'], 'true');
     await f.stepFrame(100);
-    assert.equal(f.maps.at(-1).updatedAt, 99924, '100ms at 180x advances 18s');
+    assert.equal(f.maps.at(-1).updatedAt, 99918, '100ms at 120x advances 12s');
 
-    // Cycle speed 180x -> 30x.
-    f.elements.mapHistorySpeed.handlers.click();
-    assert.equal(f.elements.mapHistorySpeed.textContent, '30×');
-    // Large 5s delta (e.g. backgrounded tab) is clamped to 0.25s -> 7.5s at 30x.
+    // Clamp at maximum speed (360x) and disable only the + side.
+    for (let i = 0; i < 10; i += 1) f.elements.mapHistorySpeedUp.handlers.click();
+    assert.equal(f.elements.mapHistorySpeedValue.textContent, '360×');
+    assert.equal(f.elements.mapHistorySpeedUp.disabled, true);
+    assert.equal(f.elements.mapHistorySpeedDown.disabled, false);
+
+    // Large 5s delta (e.g. backgrounded tab) is clamped to 0.25s -> 90s at 360x? Stay inside bounds by testing at 30x.
+    for (let i = 0; i < 12; i += 1) f.elements.mapHistorySpeedDown.handlers.click();
+    assert.equal(f.elements.mapHistorySpeedValue.textContent, '30×');
+    assert.equal(f.elements.mapHistorySpeedDown.disabled, true);
+    assert.equal(f.elements.mapHistorySpeedUp.disabled, false);
     await f.stepFrame(5000);
-    assert.equal(f.maps.at(-1).updatedAt, 99931.5);
+    assert.equal(f.maps.at(-1).updatedAt, 99925.5);
 
     // Pause keeps exact fractional position without snapping back.
     f.elements.mapHistoryPlay.handlers.click();
@@ -366,23 +381,27 @@ test('replay advances smoothly with speed toggle, clamps frame deltas, pauses in
     // Resume from fractional position.
     f.elements.mapHistoryPlay.handlers.click();
     await f.stepFrame(100);
-    assert.equal(f.maps.at(-1).updatedAt, 99934.5);
+    assert.equal(f.maps.at(-1).updatedAt, 99928.5);
 
-    // Cycle back to 60x (30x -> 60x) and check manual interactions stop playback.
-    f.elements.mapHistorySpeed.handlers.click();
-    assert.equal(f.elements.mapHistorySpeed.textContent, '60×');
+    // Manual step stops playback cleanly.
+    f.elements.mapHistorySpeedUp.handlers.click();
+    assert.equal(f.elements.mapHistorySpeedValue.textContent, '60×');
     f.stepButton(60).handlers.click();
     await f.flushFrames();
     assert.equal(f.elements.mapHistoryPlay['aria-pressed'], 'false');
 
     // Reaching rawEnd stops replay and returns to Live mode.
     await f.select(99990);
-    f.elements.mapHistorySpeed.handlers.click(); // 180x
+    for (let i = 0; i < 4; i += 1) f.elements.mapHistorySpeedUp.handlers.click(); // 180x
+    assert.equal(f.elements.mapHistorySpeedValue.textContent, '180×');
     f.elements.mapHistoryPlay.handlers.click();
     await f.stepFrame(250); // +45s -> 100035 >= rawEnd
     assert.equal(f.elements.mapHistoryPlay['aria-pressed'], 'false');
     assert.equal(f.elements.mapMode.textContent, 'LIVE POSITION');
     assert.equal(f.maps.at(-1), null);
+    assert.equal(f.elements.mapHistorySpeed.dataset.disabled, 'true');
+    assert.equal(f.elements.mapHistorySpeedDown.disabled, true);
+    assert.equal(f.elements.mapHistorySpeedUp.disabled, true);
 });
 
 test('clicking Replay while the initial archive fetch is pending starts playback on arrival and stops on error', async () => {

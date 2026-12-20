@@ -5,15 +5,19 @@ const MapHistory = (() => {
     const ACTIVE_POSITION_SECONDS = 120;
     const TRAIL_GAP_SECONDS = 300;
     const ARCHIVE_REFRESH_MS = 60_000;
-    const PLAY_SPEEDS = [30, 60, 180];
+    const MIN_PLAY_SPEED = 30;
+    const MAX_PLAY_SPEED = 360;
+    const PLAY_SPEED_STEP = 30;
+    const DEFAULT_PLAY_SPEED = 60;
     const MAX_FRAME_DELTA_SECONDS = 0.25;
     const TIME_ZONE = 'Europe/Zurich';
 
-    const SPEED_DESCRIPTIONS = {
-        30: '30 seconds per second',
-        60: '1 minute per second',
-        180: '3 minutes per second'
-    };
+    function speedSummary(speed) {
+        if (speed === 30) return '30 seconds per second';
+        if (speed === 60) return '1 minute per second';
+        const minutes = speed / 60;
+        return `${minutes} minute${minutes === 1 ? '' : 's'} per second`;
+    }
 
     function interpolateHeading(start, end, fraction) {
         if (!Number.isFinite(start)) return Number.isFinite(end) ? end : null;
@@ -155,11 +159,14 @@ const MapHistory = (() => {
 
     function create({ document, fetch, map, now = Date.now, requestFrame, cancelFrame }) {
         const slider = document.getElementById('mapHistoryTime');
-        if (!slider) return { init() {}, tick() {}, seek: () => false, stepBy() {}, togglePlayback() {}, cycleSpeed() {} };
+        if (!slider) return { init() {}, tick() {}, seek: () => false, stepBy() {}, togglePlayback() {}, changeSpeed() {} };
         const status = document.getElementById('mapHistoryStatus');
         const liveButton = document.getElementById('mapHistoryLive');
         const playButton = document.getElementById('mapHistoryPlay');
-        const speedButton = document.getElementById('mapHistorySpeed');
+        const speedControl = document.getElementById('mapHistorySpeed');
+        const speedDownButton = document.getElementById('mapHistorySpeedDown');
+        const speedUpButton = document.getElementById('mapHistorySpeedUp');
+        const speedValue = document.getElementById('mapHistorySpeedValue');
         const earliest = document.getElementById('mapHistoryEarliest');
         const latest = document.getElementById('mapHistoryLatest');
         const mode = document.getElementById('mapMode');
@@ -198,7 +205,7 @@ const MapHistory = (() => {
         let archivePromise = null;
         let frameId = null;
         let playing = false;
-        let playSpeedIndex = 1;
+        let playSpeed = DEFAULT_PLAY_SPEED;
         let playLastClockMs = null;
         let playFrameId = null;
         let lastRenderedStatusSec = null;
@@ -233,19 +240,28 @@ const MapHistory = (() => {
 
         function describe() {
             const bounds = currentBounds();
-            const speed = PLAY_SPEEDS[playSpeedIndex];
+            const speedUnavailable = bounds.unavailable || selected === null;
             liveButton.disabled = selected === null;
             slider.disabled = bounds.unavailable;
             if (playButton) {
-                playButton.disabled = bounds.unavailable || selected === null;
+                playButton.disabled = speedUnavailable;
                 playButton.textContent = playing ? '❚❚ Pause' : '▶ Replay';
                 playButton.setAttribute('aria-pressed', String(playing));
                 playButton.setAttribute('aria-label', playing ? 'Pause replay' : 'Replay to live');
             }
-            if (speedButton) {
-                speedButton.disabled = bounds.unavailable || selected === null;
-                speedButton.textContent = `${speed}×`;
-                speedButton.setAttribute('aria-label', `Playback speed: ${speed}× (${SPEED_DESCRIPTIONS[speed]})`);
+            if (speedControl?.dataset) {
+                speedControl.dataset.disabled = String(speedUnavailable);
+            }
+            if (speedValue) {
+                speedValue.textContent = `${playSpeed}×`;
+            }
+            if (speedDownButton) {
+                speedDownButton.disabled = speedUnavailable || playSpeed <= MIN_PLAY_SPEED;
+                speedDownButton.setAttribute('aria-label', `Decrease replay speed (currently ${playSpeed}×, ${speedSummary(playSpeed)})`);
+            }
+            if (speedUpButton) {
+                speedUpButton.disabled = speedUnavailable || playSpeed >= MAX_PLAY_SPEED;
+                speedUpButton.setAttribute('aria-label', `Increase replay speed (currently ${playSpeed}×, ${speedSummary(playSpeed)})`);
             }
             for (const button of stepButtons) {
                 const offset = Number(button.dataset?.historyStep ?? button.getAttribute?.('data-history-step'));
@@ -387,7 +403,7 @@ const MapHistory = (() => {
                 ? 0
                 : Math.max(0, Math.min(MAX_FRAME_DELTA_SECONDS, (currentMs - playLastClockMs) / 1000));
             playLastClockMs = currentMs;
-            const next = selected + deltaSec * PLAY_SPEEDS[playSpeedIndex];
+            const next = selected + deltaSec * playSpeed;
             if (next >= bounds.rawEnd) {
                 stopPlayback();
                 live();
@@ -428,8 +444,11 @@ const MapHistory = (() => {
             else startPlayback();
         }
 
-        function cycleSpeed() {
-            playSpeedIndex = (playSpeedIndex + 1) % PLAY_SPEEDS.length;
+        function changeSpeed(delta) {
+            if (!Number.isFinite(delta) || delta === 0) return;
+            const next = Math.max(MIN_PLAY_SPEED, Math.min(MAX_PLAY_SPEED, playSpeed + delta));
+            if (next === playSpeed) return;
+            playSpeed = next;
             describe();
         }
 
@@ -542,14 +561,16 @@ const MapHistory = (() => {
                 button.addEventListener('click', () => stepBy(offset));
             }
             playButton?.addEventListener('click', togglePlayback);
-            speedButton?.addEventListener('click', cycleSpeed);
+            speedDownButton?.addEventListener('click', () => changeSpeed(-PLAY_SPEED_STEP));
+            speedUpButton?.addEventListener('click', () => changeSpeed(PLAY_SPEED_STEP));
             liveButton.addEventListener('click', live);
             tick();
         }
 
-        return { init, tick, seek, stepBy, togglePlayback, cycleSpeed };
+        return { init, tick, seek, stepBy, togglePlayback, changeSpeed };
     }
 
-    return { create, prepareArchive, sliceArchive, historicalHeading, interpolateHeading, STEP_SECONDS, PLAY_SPEEDS };
+    return { create, prepareArchive, sliceArchive, historicalHeading, interpolateHeading, STEP_SECONDS,
+        MIN_PLAY_SPEED, MAX_PLAY_SPEED, PLAY_SPEED_STEP, DEFAULT_PLAY_SPEED };
 })();
 if (typeof module !== 'undefined') module.exports = MapHistory;

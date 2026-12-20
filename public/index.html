@@ -182,7 +182,11 @@
                         <label for="mapHistoryTime">Go back in time</label>
                         <div class="map-timeline-actions">
                             <button id="mapHistoryPlay" type="button" aria-pressed="false" aria-label="Replay to live" disabled>▶ Replay</button>
-                            <button id="mapHistorySpeed" type="button" aria-label="Playback speed: 60× (1 minute per second)" disabled>60×</button>
+                            <div class="map-history-speed" id="mapHistorySpeed" role="group" aria-label="Replay speed" data-disabled="true">
+                                <button id="mapHistorySpeedDown" class="speed-slower" type="button" aria-label="Decrease replay speed" disabled>−</button>
+                                <button id="mapHistorySpeedUp" class="speed-faster" type="button" aria-label="Increase replay speed" disabled>+</button>
+                                <span id="mapHistorySpeedValue" class="map-history-speed-value" aria-live="polite">60×</span>
+                            </div>
                             <button id="mapHistoryLive" type="button" disabled>Back to live</button>
                         </div>
                     </div>
