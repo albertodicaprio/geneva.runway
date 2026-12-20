@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { create } = require('../public/map-history');
+const { create, prepareArchive, sliceArchive, interpolateHeading } = require('../public/map-history');
 
 const STEP_OFFSETS = [-3600, -300, -60, 60, 300, 3600];
 
@@ -34,8 +34,8 @@ function fixture({ nowMs = 100020000 } = {}) {
         addEventListener(event, handler) { this.handlers[event] = handler; },
         getAttribute(name) { return name === 'data-history-step' ? String(offset) : null; }
     }));
-    const elements = Object.fromEntries(['mapHistoryTime', 'mapHistoryStatus', 'mapHistoryLive', 'mapHistoryEarliest',
-        'mapHistoryLatest', 'mapMode', 'mapPositionNote'].map(id => [id, {
+    const elements = Object.fromEntries(['mapHistoryTime', 'mapHistoryStatus', 'mapHistoryLive', 'mapHistoryPlay',
+        'mapHistorySpeed', 'mapHistoryEarliest', 'mapHistoryLatest', 'mapMode', 'mapPositionNote'].map(id => [id, {
         handlers: {},
         disabled: false,
         addEventListener(event, handler) { this.handlers[event] = handler; },
@@ -59,11 +59,16 @@ function fixture({ nowMs = 100020000 } = {}) {
     });
     const flush = () => new Promise(resolve => setImmediate(resolve));
     async function flushFrames() {
-        while (frames.size) {
-            const batch = [...frames.entries()];
-            frames.clear();
-            for (const [, callback] of batch) callback();
-        }
+        const batch = [...frames.entries()];
+        frames.clear();
+        for (const [, callback] of batch) callback();
+        await flush();
+    }
+    async function stepFrame(ms = 100) {
+        currentNow += ms;
+        const batch = [...frames.entries()];
+        frames.clear();
+        for (const [, callback] of batch) callback();
         await flush();
     }
     async function resolve(index, data, ok = true) {
@@ -78,7 +83,8 @@ function fixture({ nowMs = 100020000 } = {}) {
     }
     const stepButton = offset => stepButtons.find(button => Number(button.dataset.historyStep) === offset);
     return {
-        elements, stepButtons, stepButton, requests, maps, timeline, resolve, select, flushFrames,
+        elements, stepButtons, stepButton, requests, maps, timeline, resolve, select, flushFrames, stepFrame,
+        get pendingFrames() { return frames.size; },
         get begun() { return begun; },
         advance(ms) { currentNow += ms; }
     };
@@ -225,4 +231,203 @@ test('overnight pause caps timeline end at 01:00 and re-entering history after 6
         }]
     }));
     assert.equal(f.maps.at(-1).aircraft[0].callsign, 'TEST1');
+});
+
+test('sliceArchive interpolates positions, shortest-arc headings, and trail tips without mutating archive or crossing gaps', () => {
+    const raw = makeArchive({
+        sessions: [
+            {
+                id: 'a:WRAP:1000',
+                callsign: 'WRAP',
+                category: 'arrival',
+                color: '#00bfff',
+                points: [
+                    [1000, 46.2, 6.1, 1000, 350, 100],
+                    [1030, 46.3, 6.2, 700, 10, 80, 'other'],
+                    [1330, 46.4, 6.3, 500, 20, 70]
+                ]
+            },
+            {
+                id: 'b:BEAR:1000',
+                callsign: 'BEAR',
+                category: 'arrival',
+                color: '#ffaa00',
+                points: [
+                    [1000, 46.2, 6.1, 1000, null, 100],
+                    [1030, 46.2, 6.2, 900, null, 90]
+                ]
+            }
+        ]
+    });
+    const prepared = prepareArchive(raw, 1000);
+    const mid = sliceArchive(prepared, 1015, { interpolate: true });
+    assert.equal(prepared.sessions[0].points.length, 3, 'Archive points must never be mutated');
+    assert.equal(mid.aircraft.length, 2, 'Category stays prev.category until next.timestamp');
+
+    const wrap = mid.aircraft.find(item => item.callsign === 'WRAP');
+    assert.ok(Math.abs(wrap.latitude - 46.25) < 1e-6);
+    assert.ok(Math.abs(wrap.longitude - 6.15) < 1e-6);
+    assert.equal(wrap.altitude, 850);
+    assert.equal(wrap.velocity, 90);
+    assert.ok(Math.abs(wrap.heading - 0) < 1e-6, 'Shortest arc between 350° and 10° is 0°');
+    assert.equal(wrap.track.points.length, 2);
+    assert.equal(wrap.track.points[1].timestamp, 1015);
+
+    const bear = mid.aircraft.find(item => item.callsign === 'BEAR');
+    assert.ok(Math.abs(bear.heading - 90) < 1, 'Missing heading falls back to segment bearing');
+
+    // No interpolation across >= 300s recording gaps.
+    const gap = sliceArchive(prepared, 1180, { interpolate: true });
+    const wrapGap = gap.generalTraffic.find(item => item.callsign === 'WRAP');
+    assert.equal(wrapGap.track.points.length, 2);
+    assert.equal(wrapGap.latitude, 46.3);
+
+    // No interpolation past final recorded point.
+    const afterEnd = sliceArchive(prepared, 1050, { interpolate: true });
+    const bearEnd = afterEnd.aircraft.find(item => item.callsign === 'BEAR');
+    assert.equal(bearEnd.track.points.length, 2);
+    assert.equal(bearEnd.longitude, 6.2);
+
+    // Heading helper edge cases.
+    assert.equal(interpolateHeading(null, 45, 0.5), 45);
+    assert.equal(interpolateHeading(45, null, 0.5), 45);
+    assert.equal(interpolateHeading(null, null, 0.5), null);
+});
+
+test('replay advances smoothly with speed toggle, clamps frame deltas, pauses in place, and returns to live', async () => {
+    const f = fixture({ nowMs: 100020000 });
+    f.timeline.init();
+    await f.resolve(0, { availableFrom: 99000, availableTo: 100020, dayStart: 99000, paused: false });
+    // Replay and speed are disabled in Live mode.
+    assert.equal(f.elements.mapHistoryPlay.disabled, true);
+    assert.equal(f.elements.mapHistorySpeed.disabled, true);
+
+    const archive = makeArchive({
+        availableFrom: 99000,
+        availableTo: 100020,
+        dayStart: 99000,
+        sessions: [{
+            id: 'abc:SWR1:99900',
+            callsign: 'SWR1',
+            category: 'arrival',
+            color: '#00bfff',
+            points: [
+                [99900, 46.2, 6.1, 1000, 90, 100],
+                [99960, 46.2, 6.3, 800, 90, 90],
+                [100020, 46.2, 6.5, 600, 90, 80]
+            ]
+        }]
+    });
+
+    await f.select(99900);
+    await f.resolve(1, archive);
+    assert.equal(f.elements.mapHistoryPlay.disabled, false);
+    assert.equal(f.elements.mapHistorySpeed.disabled, false);
+    assert.equal(f.elements.mapHistorySpeed.textContent, '60×');
+
+    // Start replay at default 60x.
+    f.elements.mapHistoryPlay.handlers.click();
+    assert.equal(f.elements.mapHistoryPlay['aria-pressed'], 'true');
+    assert.equal(f.elements.mapHistoryPlay.textContent, '❚❚ Pause');
+    assert.equal(f.elements.mapHistoryStatus['aria-live'], 'off');
+
+    // 100ms frame at 60x advances by 6 seconds (to 99906).
+    await f.stepFrame(100);
+    assert.equal(f.maps.at(-1).updatedAt, 99906);
+    assert.ok(Math.abs(f.maps.at(-1).aircraft[0].longitude - 6.12) < 1e-6);
+    assert.equal(Number(f.elements.mapHistoryTime.value), 99900, 'Slider visually floors to 30s steps');
+
+    // 1-second app tick during playback keeps replay running smoothly without resetting position.
+    f.timeline.tick();
+    assert.equal(f.elements.mapHistoryPlay['aria-pressed'], 'true');
+    assert.equal(Number(f.elements.mapHistoryTime.value), 99900);
+
+    // Cycle speed 60x -> 180x without pausing playback.
+    f.elements.mapHistorySpeed.handlers.click();
+    assert.equal(f.elements.mapHistorySpeed.textContent, '180×');
+    assert.equal(f.elements.mapHistoryPlay['aria-pressed'], 'true');
+    await f.stepFrame(100);
+    assert.equal(f.maps.at(-1).updatedAt, 99924, '100ms at 180x advances 18s');
+
+    // Cycle speed 180x -> 30x.
+    f.elements.mapHistorySpeed.handlers.click();
+    assert.equal(f.elements.mapHistorySpeed.textContent, '30×');
+    // Large 5s delta (e.g. backgrounded tab) is clamped to 0.25s -> 7.5s at 30x.
+    await f.stepFrame(5000);
+    assert.equal(f.maps.at(-1).updatedAt, 99931.5);
+
+    // Pause keeps exact fractional position without snapping back.
+    f.elements.mapHistoryPlay.handlers.click();
+    assert.equal(f.elements.mapHistoryPlay['aria-pressed'], 'false');
+    assert.equal(f.elements.mapHistoryPlay.textContent, '▶ Replay');
+    assert.equal(f.elements.mapHistoryStatus['aria-live'], 'polite');
+    assert.equal(f.pendingFrames, 0);
+
+    // Resume from fractional position.
+    f.elements.mapHistoryPlay.handlers.click();
+    await f.stepFrame(100);
+    assert.equal(f.maps.at(-1).updatedAt, 99934.5);
+
+    // Cycle back to 60x (30x -> 60x) and check manual interactions stop playback.
+    f.elements.mapHistorySpeed.handlers.click();
+    assert.equal(f.elements.mapHistorySpeed.textContent, '60×');
+    f.stepButton(60).handlers.click();
+    await f.flushFrames();
+    assert.equal(f.elements.mapHistoryPlay['aria-pressed'], 'false');
+
+    // Reaching rawEnd stops replay and returns to Live mode.
+    await f.select(99990);
+    f.elements.mapHistorySpeed.handlers.click(); // 180x
+    f.elements.mapHistoryPlay.handlers.click();
+    await f.stepFrame(250); // +45s -> 100035 >= rawEnd
+    assert.equal(f.elements.mapHistoryPlay['aria-pressed'], 'false');
+    assert.equal(f.elements.mapMode.textContent, 'LIVE POSITION');
+    assert.equal(f.maps.at(-1), null);
+});
+
+test('clicking Replay while the initial archive fetch is pending starts playback on arrival and stops on error', async () => {
+    const f = fixture({ nowMs: 100020000 });
+    f.timeline.init();
+    await f.resolve(0, { availableFrom: 99000, availableTo: 100020, dayStart: 99000, paused: false });
+    await f.select(99900);
+    f.elements.mapHistoryPlay.handlers.click();
+    assert.equal(f.elements.mapHistoryPlay['aria-pressed'], 'true');
+    assert.equal(f.requests.length, 2);
+    await f.resolve(1, makeArchive({ availableFrom: 99000, availableTo: 100020, dayStart: 99000 }));
+    await f.stepFrame(100);
+    assert.equal(f.maps.at(-1).updatedAt, 99906);
+
+    const f2 = fixture({ nowMs: 100020000 });
+    f2.timeline.init();
+    await f2.resolve(0, { availableFrom: 99000, availableTo: 100020, dayStart: 99000, paused: false });
+    await f2.select(99900);
+    f2.elements.mapHistoryPlay.handlers.click();
+    await f2.resolve(1, {}, false);
+    assert.equal(f2.elements.mapHistoryPlay['aria-pressed'], 'false');
+    assert.match(f2.elements.mapHistoryStatus.textContent, /Unable to load/);
+});
+
+test('manual slider drag, arrow key, trail seek, and Back to live all stop replay cleanly', async () => {
+    const f = fixture({ nowMs: 100020000 });
+    f.timeline.init();
+    await f.resolve(0, { availableFrom: 99000, availableTo: 100020, dayStart: 99000, paused: false });
+    await f.select(99900);
+    await f.resolve(1, makeArchive({ availableFrom: 99000, availableTo: 100020, dayStart: 99000 }));
+
+    f.elements.mapHistoryPlay.handlers.click();
+    await f.select(99930);
+    assert.equal(f.elements.mapHistoryPlay['aria-pressed'], 'false');
+
+    f.elements.mapHistoryPlay.handlers.click();
+    f.elements.mapHistoryTime.handlers.keydown({ key: 'ArrowRight', preventDefault() {} });
+    assert.equal(f.elements.mapHistoryPlay['aria-pressed'], 'false');
+
+    f.elements.mapHistoryPlay.handlers.click();
+    f.timeline.seek(99900);
+    assert.equal(f.elements.mapHistoryPlay['aria-pressed'], 'false');
+
+    f.elements.mapHistoryPlay.handlers.click();
+    f.elements.mapHistoryLive.handlers.click();
+    assert.equal(f.elements.mapHistoryPlay['aria-pressed'], 'false');
+    assert.equal(f.elements.mapHistoryPlay.disabled, true);
 });

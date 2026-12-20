@@ -3,8 +3,24 @@ const MapHistory = (() => {
     const STEP_SECONDS = 30;
     const WINDOW_SECONDS = 7200;
     const ACTIVE_POSITION_SECONDS = 120;
+    const TRAIL_GAP_SECONDS = 300;
     const ARCHIVE_REFRESH_MS = 60_000;
+    const PLAY_SPEEDS = [30, 60, 180];
+    const MAX_FRAME_DELTA_SECONDS = 0.25;
     const TIME_ZONE = 'Europe/Zurich';
+
+    const SPEED_DESCRIPTIONS = {
+        30: '30 seconds per second',
+        60: '1 minute per second',
+        180: '3 minutes per second'
+    };
+
+    function interpolateHeading(start, end, fraction) {
+        if (!Number.isFinite(start)) return Number.isFinite(end) ? end : null;
+        if (!Number.isFinite(end)) return start;
+        const delta = ((end - start + 540) % 360) - 180;
+        return (start + delta * fraction + 360) % 360;
+    }
 
     function historicalHeading(points) {
         const last = points.at(-1);
@@ -68,7 +84,7 @@ const MapHistory = (() => {
         };
     }
 
-    function sliceArchive(archive, at) {
+    function sliceArchive(archive, at, { interpolate = false } = {}) {
         const windowSeconds = archive?.windowSeconds ?? WINDOW_SECONDS;
         const activePositionSeconds = archive?.activePositionSeconds ?? ACTIVE_POSITION_SECONDS;
         const windowStart = at - windowSeconds;
@@ -76,8 +92,38 @@ const MapHistory = (() => {
         const generalTraffic = [];
         for (const session of archive?.sessions || []) {
             if (session.lastTimestamp < windowStart || session.firstTimestamp > at) continue;
-            const points = session.points.filter(point => point.timestamp >= windowStart && point.timestamp <= at);
-            if (!points.length) continue;
+            const windowPoints = [];
+            let lastIdx = -1;
+            for (let index = 0; index < session.points.length; index += 1) {
+                const point = session.points[index];
+                if (point.timestamp > at) break;
+                lastIdx = index;
+                if (point.timestamp >= windowStart) windowPoints.push(point);
+            }
+            if (!windowPoints.length) continue;
+            let points = windowPoints;
+            if (interpolate) {
+                const prev = session.points[lastIdx];
+                const next = session.points[lastIdx + 1];
+                if (next && next.timestamp > prev.timestamp && at > prev.timestamp && at < next.timestamp
+                    && next.timestamp - prev.timestamp < TRAIL_GAP_SECONDS) {
+                    const fraction = (at - prev.timestamp) / (next.timestamp - prev.timestamp);
+                    const tip = {
+                        timestamp: at,
+                        latitude: prev.latitude + (next.latitude - prev.latitude) * fraction,
+                        longitude: prev.longitude + (next.longitude - prev.longitude) * fraction,
+                        altitude: Number.isFinite(prev.altitude) && Number.isFinite(next.altitude)
+                            ? prev.altitude + (next.altitude - prev.altitude) * fraction : prev.altitude,
+                        velocity: Number.isFinite(prev.velocity) && Number.isFinite(next.velocity)
+                            ? prev.velocity + (next.velocity - prev.velocity) * fraction : prev.velocity,
+                        heading: Number.isFinite(prev.heading) && Number.isFinite(next.heading)
+                            ? interpolateHeading(prev.heading, next.heading, fraction) : null,
+                        category: prev.category,
+                        color: prev.color
+                    };
+                    points = [...windowPoints, tip];
+                }
+            }
             const last = points.at(-1);
             const item = {
                 ...last,
@@ -109,9 +155,11 @@ const MapHistory = (() => {
 
     function create({ document, fetch, map, now = Date.now, requestFrame, cancelFrame }) {
         const slider = document.getElementById('mapHistoryTime');
-        if (!slider) return { init() {}, tick() {}, seek: () => false };
+        if (!slider) return { init() {}, tick() {}, seek: () => false, stepBy() {}, togglePlayback() {}, cycleSpeed() {} };
         const status = document.getElementById('mapHistoryStatus');
         const liveButton = document.getElementById('mapHistoryLive');
+        const playButton = document.getElementById('mapHistoryPlay');
+        const speedButton = document.getElementById('mapHistorySpeed');
         const earliest = document.getElementById('mapHistoryEarliest');
         const latest = document.getElementById('mapHistoryLatest');
         const mode = document.getElementById('mapMode');
@@ -149,6 +197,11 @@ const MapHistory = (() => {
         let archive = null;
         let archivePromise = null;
         let frameId = null;
+        let playing = false;
+        let playSpeedIndex = 1;
+        let playLastClockMs = null;
+        let playFrameId = null;
+        let lastRenderedStatusSec = null;
 
         function currentBounds() {
             const rawEnd = paused && Number.isFinite(availableTo) ? availableTo : Math.floor(now() / 1000);
@@ -173,10 +226,27 @@ const MapHistory = (() => {
             }
         }
 
+        function sliderPositionFor(bounds, value) {
+            return Math.max(bounds.sliderMin, Math.min(bounds.sliderMax - STEP_SECONDS,
+                Math.floor(value / STEP_SECONDS) * STEP_SECONDS));
+        }
+
         function describe() {
             const bounds = currentBounds();
+            const speed = PLAY_SPEEDS[playSpeedIndex];
             liveButton.disabled = selected === null;
             slider.disabled = bounds.unavailable;
+            if (playButton) {
+                playButton.disabled = bounds.unavailable || selected === null;
+                playButton.textContent = playing ? '❚❚ Pause' : '▶ Replay';
+                playButton.setAttribute('aria-pressed', String(playing));
+                playButton.setAttribute('aria-label', playing ? 'Pause replay' : 'Replay to live');
+            }
+            if (speedButton) {
+                speedButton.disabled = bounds.unavailable || selected === null;
+                speedButton.textContent = `${speed}×`;
+                speedButton.setAttribute('aria-label', `Playback speed: ${speed}× (${SPEED_DESCRIPTIONS[speed]})`);
+            }
             for (const button of stepButtons) {
                 const offset = Number(button.dataset?.historyStep ?? button.getAttribute?.('data-history-step'));
                 if (offset < 0) button.disabled = bounds.unavailable || (selected !== null && selected <= bounds.sliderMin);
@@ -186,7 +256,10 @@ const MapHistory = (() => {
             note.textContent = selected === null
                 ? 'Aircraft positions may be estimated for up to 60 seconds.'
                 : 'Recorded positions · arrival cards above remain live.';
-            slider.setAttribute('aria-valuetext', selected === null ? 'Live' : `${formatTime(selected)}, Geneva time`);
+            status?.setAttribute?.('aria-live', playing ? 'off' : 'polite');
+            if (!playing) {
+                slider.setAttribute('aria-valuetext', selected === null ? 'Live' : `${formatTime(selected)}, Geneva time`);
+            }
             updateLabels(bounds);
         }
 
@@ -202,7 +275,9 @@ const MapHistory = (() => {
                 slider.value = selected;
             } else if (selected > bounds.sliderMax) {
                 selected = bounds.sliderMax;
-                slider.value = selected;
+                slider.value = playing ? sliderPositionFor(bounds, selected) : selected;
+            } else if (playing && !bounds.unavailable) {
+                slider.value = sliderPositionFor(bounds, selected);
             }
             describe();
             return bounds;
@@ -274,13 +349,88 @@ const MapHistory = (() => {
             frameId = null;
             if (selected === null || !archive) return;
             const at = selected;
-            map.setHistory(sliceArchive(archive, at));
+            map.setHistory(sliceArchive(archive, at, { interpolate: true }));
             status.textContent = historyStatusText(at);
+            lastRenderedStatusSec = Math.floor(at);
         }
 
         function scheduleRender() {
             if (frameId !== null) return;
             frameId = scheduleFrame(renderNow);
+        }
+
+        function stopPlayback() {
+            if (!playing && playFrameId === null) return;
+            playing = false;
+            playLastClockMs = null;
+            if (playFrameId !== null) {
+                cancelScheduledFrame(playFrameId);
+                playFrameId = null;
+            }
+            describe();
+            if (selected !== null && archive) {
+                status.textContent = historyStatusText(selected);
+                lastRenderedStatusSec = Math.floor(selected);
+            }
+        }
+
+        function playTick() {
+            playFrameId = null;
+            if (!playing || selected === null || !archive) return;
+            const bounds = currentBounds();
+            if (bounds.unavailable) {
+                stopPlayback();
+                return;
+            }
+            const currentMs = now();
+            const deltaSec = playLastClockMs === null
+                ? 0
+                : Math.max(0, Math.min(MAX_FRAME_DELTA_SECONDS, (currentMs - playLastClockMs) / 1000));
+            playLastClockMs = currentMs;
+            const next = selected + deltaSec * PLAY_SPEEDS[playSpeedIndex];
+            if (next >= bounds.rawEnd) {
+                stopPlayback();
+                live();
+                return;
+            }
+            selected = next;
+            slider.value = sliderPositionFor(bounds, selected);
+            map.setHistory(sliceArchive(archive, selected, { interpolate: true }));
+            const wholeSec = Math.floor(selected);
+            if (wholeSec !== lastRenderedStatusSec) {
+                lastRenderedStatusSec = wholeSec;
+                status.textContent = historyStatusText(wholeSec);
+                slider.setAttribute('aria-valuetext', `${formatTime(wholeSec)}, Geneva time`);
+            }
+            playFrameId = scheduleFrame(playTick);
+        }
+
+        function startPlayback() {
+            const bounds = currentBounds();
+            if (bounds.unavailable || selected === null || playing) return;
+            if (frameId !== null) {
+                cancelScheduledFrame(frameId);
+                frameId = null;
+            }
+            playing = true;
+            playLastClockMs = now();
+            lastRenderedStatusSec = null;
+            describe();
+            if (archive) {
+                playFrameId = scheduleFrame(playTick);
+            } else {
+                ensureArchive(false);
+            }
+        }
+
+        function togglePlayback() {
+            if (playing) stopPlayback();
+            else startPlayback();
+        }
+
+        function cycleSpeed() {
+            playSpeedIndex = (playSpeedIndex + 1) % PLAY_SPEEDS.length;
+            describe();
         }
 
         function ensureArchive(enteringFromLive) {
@@ -289,10 +439,19 @@ const MapHistory = (() => {
                 status.textContent = `Loading recorded paths at ${formatTime(selected)} (Geneva)…`;
                 void loadArchive()
                     .then(() => {
-                        if (selected !== null) renderNow();
+                        if (selected !== null) {
+                            renderNow();
+                            if (playing && playFrameId === null) {
+                                playLastClockMs = now();
+                                playFrameId = scheduleFrame(playTick);
+                            }
+                        }
                     })
                     .catch(() => {
-                        if (selected !== null) status.textContent = 'Unable to load recorded paths. Try again or return to live.';
+                        if (selected !== null) {
+                            stopPlayback();
+                            status.textContent = 'Unable to load recorded paths. Try again or return to live.';
+                        }
                     });
                 return;
             }
@@ -302,24 +461,27 @@ const MapHistory = (() => {
             if (enteringFromLive && (isStale || dayChanged)) {
                 void loadArchive()
                     .then(() => {
-                        if (selected !== null) scheduleRender();
+                        if (selected !== null && !playing) scheduleRender();
                     })
                     .catch(() => { /* Keep showing the cached archive. */ });
             }
         }
 
         function live() {
+            stopPlayback();
             if (frameId !== null) {
                 cancelScheduledFrame(frameId);
                 frameId = null;
             }
             selected = null;
+            lastRenderedStatusSec = null;
             map.setHistory(null);
             status.textContent = liveStatusText();
             syncRange();
         }
 
         function selectTime({ enteringFromLive = selected === null } = {}) {
+            stopPlayback();
             const bounds = currentBounds();
             if (bounds.unavailable) return;
             const value = Number(slider.value);
@@ -334,6 +496,7 @@ const MapHistory = (() => {
         }
 
         function stepBy(offsetSeconds) {
+            stopPlayback();
             const bounds = syncRange();
             if (bounds.unavailable || !Number.isFinite(offsetSeconds) || offsetSeconds === 0) return;
             const enteringFromLive = selected === null;
@@ -353,6 +516,7 @@ const MapHistory = (() => {
         }
 
         function seek(at) {
+            stopPlayback();
             if (availableFrom === null || !Number.isFinite(at)) return false;
             const bounds = syncRange();
             if (bounds.unavailable) return false;
@@ -377,13 +541,15 @@ const MapHistory = (() => {
                 const offset = Number(button.dataset?.historyStep ?? button.getAttribute?.('data-history-step'));
                 button.addEventListener('click', () => stepBy(offset));
             }
+            playButton?.addEventListener('click', togglePlayback);
+            speedButton?.addEventListener('click', cycleSpeed);
             liveButton.addEventListener('click', live);
             tick();
         }
 
-        return { init, tick, seek, stepBy };
+        return { init, tick, seek, stepBy, togglePlayback, cycleSpeed };
     }
 
-    return { create, prepareArchive, sliceArchive, historicalHeading, STEP_SECONDS };
+    return { create, prepareArchive, sliceArchive, historicalHeading, interpolateHeading, STEP_SECONDS, PLAY_SPEEDS };
 })();
 if (typeof module !== 'undefined') module.exports = MapHistory;

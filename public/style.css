@@ -197,12 +197,16 @@ section { border: 1px solid #dce5ee; border-radius: 18px; padding: 26px; backgro
 .error { border-radius: 10px; padding: 14px; color: #8e1f35; background: #fce8ec; }
 .history-note { color: #536c83; font-size: .86rem; line-height: 1.5; }
 .map-timeline { margin: 16px 0; padding: 16px; border: 1px solid #dce5ee; border-radius: 12px; }
-.map-timeline-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: .86rem; }
+.map-timeline-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 12px; font-size: .86rem; }
+.map-timeline-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .map-timeline label { font-weight: 750; }
 .map-timeline input[type="range"] { display: block; width: 100%; margin: 18px 0 8px; accent-color: #2878b5; }
 .map-timeline button { padding: 8px 12px; border: 1px solid #9fb4c8; border-radius: 8px; background: transparent; color: inherit; cursor: pointer; }
 .map-timeline button:hover:not(:disabled), .map-timeline button:focus-visible:not(:disabled) { background: #edf4fa; border-color: #2878b5; }
 .map-timeline button:disabled { opacity: .45; cursor: default; }
+#mapHistoryPlay[aria-pressed="true"] { background: #2878b5; border-color: #2878b5; color: #fff; }
+#mapHistoryPlay[aria-pressed="true"]:hover:not(:disabled), #mapHistoryPlay[aria-pressed="true"]:focus-visible:not(:disabled) { background: #1f6398; border-color: #1f6398; }
+#mapHistorySpeed { font-variant-numeric: tabular-nums; min-width: 48px; }
 .map-timeline-steps { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; margin: 12px 0 10px; }
 .map-timeline-steps button { min-height: 40px; padding: 8px 4px; font-size: .84rem; font-weight: 600; font-variant-numeric: tabular-nums; }
 .map-timeline .history-note:last-child { margin-bottom: 0; }
@@ -389,6 +393,8 @@ footer a:hover { text-decoration: underline; }
 [data-theme="night"] :is(.weather-day, .arrival-card, .history-table-wrap, .stats-chart, .stats-date-picker, .stats-filter input) { background: var(--night-card); border-color: var(--night-border); }
 [data-theme="night"] :is(.history-table th, .history-table td, .aircraft-map, .map-timeline, .map-timeline button) { border-color: var(--night-border); }
 [data-theme="night"] .map-timeline button:hover:not(:disabled), [data-theme="night"] .map-timeline button:focus-visible:not(:disabled) { background: var(--night-inset); border-color: var(--night-accent); }
+[data-theme="night"] #mapHistoryPlay[aria-pressed="true"] { background: #28647b; border-color: #75c8e6; color: #f6fbff; }
+[data-theme="night"] #mapHistoryPlay[aria-pressed="true"]:hover:not(:disabled), [data-theme="night"] #mapHistoryPlay[aria-pressed="true"]:focus-visible:not(:disabled) { background: #317690; border-color: #75c8e6; }
 [data-theme="night"] :is(.history-table thead, .stats-totals > div, .stats-filter, .hourly-options, .model-toggle, .stats-calendar-header button, .map-details button, .card-photo-wrap) { background: var(--night-inset); }
 [data-theme="night"] :is(.eyebrow, .last-updated, .arrival-count, .map-note, .weather-date, .weather-metrics dt, .airline, .aircraft-model, .history-note, .loading, .no-aircraft, .metrics span, .photo-unavailable, .map-details-photo p, .stats-weekday, .stats-totals span, .hourly-toolbar .stats-filter span, .map-controls legend, .history-table thead) { color: var(--night-muted); }
 [data-theme="night"] :is(.route, .route span, .stats-month-title, .stats-calendar-header, .stats-calendar-header button, .stats-calendar button, .stats-range-label, .stats-totals strong, .stats-filter input, .model-toggle button, .stats-show-all, .hourly-table, .map-details button) { color: #e0eaf3; }

@@ -133,6 +133,10 @@ test('all pages provide direct navigation and arrivals includes history at the b
         assert.match(html, /data-user-id=""/);
         assert.ok(html.includes(`href="${path}" aria-current="page"`));
         for (const sectionId of sectionIds) assert.ok(html.includes(`id="${sectionId}"`));
+        if (path === '/') {
+            assert.match(html, /id="mapHistoryPlay"/);
+            assert.match(html, /id="mapHistorySpeed"/);
+        }
         if (path === '/arrivals.html') {
             assert.ok(html.indexOf('id="aircraftList"') < html.indexOf('id="flightHistory"'));
             assert.match(html, /id="historyCount"/);

@@ -178,7 +178,14 @@
                     </svg>
                 </div>
                 <div class="map-timeline">
-                    <div class="map-timeline-heading"><label for="mapHistoryTime">Go back in time</label><button id="mapHistoryLive" type="button" disabled>Back to live</button></div>
+                    <div class="map-timeline-heading">
+                        <label for="mapHistoryTime">Go back in time</label>
+                        <div class="map-timeline-actions">
+                            <button id="mapHistoryPlay" type="button" aria-pressed="false" aria-label="Replay to live" disabled>▶ Replay</button>
+                            <button id="mapHistorySpeed" type="button" aria-label="Playback speed: 60× (1 minute per second)" disabled>60×</button>
+                            <button id="mapHistoryLive" type="button" disabled>Back to live</button>
+                        </div>
+                    </div>
                     <input id="mapHistoryTime" type="range" min="0" max="1" value="1" step="30" aria-describedby="mapHistoryStatus" disabled>
                     <div class="map-timeline-heading"><span id="mapHistoryEarliest">Today (05:00)</span><span id="mapHistoryLatest">Live</span></div>
                     <div class="map-timeline-steps" role="group" aria-label="Step through history">
