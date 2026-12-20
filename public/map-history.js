@@ -1,24 +1,236 @@
 /* The timeline controls only the map; arrival cards continue to show live data. */
 const MapHistory = (() => {
-    function create({ document, fetch, map, now = Date.now, defer = setTimeout, cancel = clearTimeout }) {
+    const STEP_SECONDS = 30;
+    const WINDOW_SECONDS = 7200;
+    const ACTIVE_POSITION_SECONDS = 120;
+    const ARCHIVE_REFRESH_MS = 60_000;
+    const TIME_ZONE = 'Europe/Zurich';
+
+    function historicalHeading(points) {
+        const last = points.at(-1);
+        if (!last) return null;
+        if (Number.isFinite(last.heading)) return last.heading;
+        let previous = null;
+        for (let index = points.length - 2; index >= 0; index -= 1) {
+            const point = points[index];
+            if (point.latitude !== last.latitude || point.longitude !== last.longitude) {
+                previous = point;
+                break;
+            }
+        }
+        if (!previous) return null;
+        const radians = degrees => degrees * Math.PI / 180;
+        const start = radians(previous.latitude);
+        const end = radians(last.latitude);
+        const longitude = radians(last.longitude - previous.longitude);
+        const y = Math.sin(longitude) * Math.cos(end);
+        const x = Math.cos(start) * Math.sin(end) - Math.sin(start) * Math.cos(end) * Math.cos(longitude);
+        return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+    }
+
+    function prepareArchive(raw, fetchedAt = Date.now()) {
+        const windowSeconds = Number.isFinite(raw?.windowSeconds) ? raw.windowSeconds : WINDOW_SECONDS;
+        const activePositionSeconds = Number.isFinite(raw?.activePositionSeconds)
+            ? raw.activePositionSeconds : ACTIVE_POSITION_SECONDS;
+        const sessions = (Array.isArray(raw?.sessions) ? raw.sessions : []).map(session => {
+            const defaultCategory = session.category === 'arrival' ? 'arrival' : 'other';
+            const defaultColor = session.color || '#00bfff';
+            const points = (Array.isArray(session.points) ? session.points : []).map(tuple => ({
+                timestamp: tuple[0],
+                latitude: tuple[1],
+                longitude: tuple[2],
+                altitude: tuple[3],
+                heading: tuple[4],
+                velocity: tuple[5],
+                category: tuple.length >= 7 ? tuple[6] : defaultCategory,
+                color: tuple.length >= 8 ? tuple[7] : defaultColor
+            }));
+            if (!points.length) return null;
+            return {
+                id: session.id,
+                callsign: session.callsign,
+                route: session.route,
+                aircraftDetails: session.aircraftDetails,
+                firstTimestamp: points[0].timestamp,
+                lastTimestamp: points.at(-1).timestamp,
+                points
+            };
+        }).filter(Boolean);
+        return {
+            availableFrom: raw?.availableFrom ?? null,
+            availableTo: raw?.availableTo ?? null,
+            dayStart: raw?.dayStart ?? null,
+            paused: Boolean(raw?.paused),
+            windowSeconds,
+            activePositionSeconds,
+            fetchedAt,
+            sessions
+        };
+    }
+
+    function sliceArchive(archive, at) {
+        const windowSeconds = archive?.windowSeconds ?? WINDOW_SECONDS;
+        const activePositionSeconds = archive?.activePositionSeconds ?? ACTIVE_POSITION_SECONDS;
+        const windowStart = at - windowSeconds;
+        const aircraft = [];
+        const generalTraffic = [];
+        for (const session of archive?.sessions || []) {
+            if (session.lastTimestamp < windowStart || session.firstTimestamp > at) continue;
+            const points = session.points.filter(point => point.timestamp >= windowStart && point.timestamp <= at);
+            if (!points.length) continue;
+            const last = points.at(-1);
+            const item = {
+                ...last,
+                icao24: session.id,
+                callsign: session.callsign || session.id,
+                heading: historicalHeading(points),
+                lastPositionUpdate: last.timestamp,
+                lastContact: last.timestamp,
+                historicalActive: at - last.timestamp < activePositionSeconds,
+                track: { color: last.color, points }
+            };
+            if (session.route) item.route = session.route;
+            if (session.aircraftDetails) item.aircraftDetails = session.aircraftDetails;
+            (last.category === 'arrival' ? aircraft : generalTraffic).push(item);
+        }
+        return {
+            availableFrom: archive?.availableFrom ?? null,
+            availableTo: archive?.availableTo ?? at,
+            dayStart: archive?.dayStart ?? null,
+            paused: Boolean(archive?.paused),
+            windowSeconds,
+            historical: true,
+            updatedAt: at,
+            aircraft,
+            generalTraffic,
+            recentTracks: []
+        };
+    }
+
+    function create({ document, fetch, map, now = Date.now, requestFrame, cancelFrame }) {
         const slider = document.getElementById('mapHistoryTime');
-        if (!slider) return { init() {}, tick() {} };
+        if (!slider) return { init() {}, tick() {}, seek: () => false };
         const status = document.getElementById('mapHistoryStatus');
         const liveButton = document.getElementById('mapHistoryLive');
         const earliest = document.getElementById('mapHistoryEarliest');
+        const latest = document.getElementById('mapHistoryLatest');
         const mode = document.getElementById('mapMode');
         const note = document.getElementById('mapPositionNote');
-        const time = timestamp => new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Zurich',
-            day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(new Date(timestamp * 1000));
-        let selected = null, availableFrom = null, checkedAt = -Infinity, pending = null, request = 0;
+        const stepButtons = [...(document.querySelectorAll?.('[data-history-step]') || [])];
+        const scheduleFrame = requestFrame || (typeof requestAnimationFrame === 'function'
+            ? requestAnimationFrame : callback => setTimeout(callback, 0));
+        const cancelScheduledFrame = cancelFrame || (typeof cancelAnimationFrame === 'function'
+            ? cancelAnimationFrame : clearTimeout);
+
+        const fullFormatter = new Intl.DateTimeFormat('en-GB', {
+            timeZone: TIME_ZONE, day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit'
+        });
+        const dayTimeFormatter = new Intl.DateTimeFormat('en-GB', {
+            timeZone: TIME_ZONE, day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit'
+        });
+        const shortTimeFormatter = new Intl.DateTimeFormat('en-GB', {
+            timeZone: TIME_ZONE, hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+        });
+        const dayKeyFormatter = new Intl.DateTimeFormat('en-CA', {
+            timeZone: TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit'
+        });
+        const formatTime = timestamp => fullFormatter.format(new Date(timestamp * 1000));
+        const formatDayTime = timestamp => dayTimeFormatter.format(new Date(timestamp * 1000));
+        const formatShortTime = timestamp => shortTimeFormatter.format(new Date(timestamp * 1000));
+        const dayKey = timestamp => dayKeyFormatter.format(new Date(timestamp * 1000));
+
+        let selected = null;
+        let availableFrom = null;
+        let availableTo = null;
+        let dayStart = null;
+        let paused = false;
+        let checkedAt = -Infinity;
         let availabilityRequest = false;
-        function describe() {
-            liveButton.disabled = selected === null;
-            mode.textContent = selected === null ? 'LIVE POSITION' : 'HISTORY';
-            note.textContent = selected === null ? 'Aircraft positions may be estimated for up to 60 seconds.'
-                : 'Recorded positions · arrival cards above remain live.';
-            slider.setAttribute('aria-valuetext', selected === null ? 'Live' : `${time(selected)}, Geneva time`);
+        let archive = null;
+        let archivePromise = null;
+        let frameId = null;
+
+        function currentBounds() {
+            const rawEnd = paused && Number.isFinite(availableTo) ? availableTo : Math.floor(now() / 1000);
+            const sliderMax = Math.floor(rawEnd / STEP_SECONDS) * STEP_SECONDS;
+            const rawStart = availableFrom === null ? sliderMax : Math.max(dayStart ?? availableFrom, availableFrom);
+            const sliderMin = Math.min(sliderMax, Math.floor(rawStart / STEP_SECONDS) * STEP_SECONDS);
+            const unavailable = availableFrom === null || sliderMax <= sliderMin;
+            return { rawEnd, sliderMin, sliderMax, unavailable };
         }
+
+        function updateLabels(bounds) {
+            if (earliest) {
+                earliest.textContent = availableFrom === null ? 'No recordings yet'
+                    : dayKey(availableFrom) === dayKey(bounds.rawEnd)
+                        ? formatShortTime(availableFrom)
+                        : formatDayTime(availableFrom);
+            }
+            if (latest) {
+                latest.textContent = paused && Number.isFinite(availableTo)
+                    ? `${formatShortTime(availableTo)} (paused)`
+                    : 'Live';
+            }
+        }
+
+        function describe() {
+            const bounds = currentBounds();
+            liveButton.disabled = selected === null;
+            slider.disabled = bounds.unavailable;
+            for (const button of stepButtons) {
+                const offset = Number(button.dataset?.historyStep ?? button.getAttribute?.('data-history-step'));
+                if (offset < 0) button.disabled = bounds.unavailable || (selected !== null && selected <= bounds.sliderMin);
+                else button.disabled = bounds.unavailable || selected === null;
+            }
+            mode.textContent = selected === null ? 'LIVE POSITION' : 'HISTORY';
+            note.textContent = selected === null
+                ? 'Aircraft positions may be estimated for up to 60 seconds.'
+                : 'Recorded positions · arrival cards above remain live.';
+            slider.setAttribute('aria-valuetext', selected === null ? 'Live' : `${formatTime(selected)}, Geneva time`);
+            updateLabels(bounds);
+        }
+
+        function syncRange() {
+            const bounds = currentBounds();
+            slider.step = STEP_SECONDS;
+            slider.min = bounds.sliderMin;
+            slider.max = bounds.sliderMax;
+            if (selected === null) {
+                slider.value = bounds.sliderMax;
+            } else if (selected < bounds.sliderMin) {
+                selected = bounds.sliderMin;
+                slider.value = selected;
+            } else if (selected > bounds.sliderMax) {
+                selected = bounds.sliderMax;
+                slider.value = selected;
+            }
+            describe();
+            return bounds;
+        }
+
+        function liveStatusText() {
+            if (availableFrom === null) return 'Waiting for recorded positions. History builds as aircraft are tracked.';
+            if (paused) return 'Tracking paused overnight (01:00–05:00 Geneva). Move the slider to explore the previous operating day.';
+            return 'Live map · move the slider or use step buttons to explore recorded paths.';
+        }
+
+        function historyStatusText(at) {
+            const windowSeconds = archive?.windowSeconds ?? WINDOW_SECONDS;
+            const pauseNote = paused ? ' Overnight tracking pause (01:00–05:00).' : '';
+            return `${formatTime(at - windowSeconds)} – ${formatTime(at)} (Geneva) · recorded trails.${pauseNote}`;
+        }
+
+        function applyMetadata(data) {
+            availableFrom = data.availableFrom ?? null;
+            availableTo = Number.isFinite(data.availableTo) ? data.availableTo : null;
+            dayStart = Number.isFinite(data.dayStart) ? data.dayStart : null;
+            paused = Boolean(data.paused);
+            if (selected === null && archive && dayStart !== null && archive.dayStart !== dayStart) {
+                archive = null;
+            }
+            syncRange();
+        }
+
         async function availability() {
             if (availabilityRequest) return;
             availabilityRequest = true;
@@ -27,80 +239,151 @@ const MapHistory = (() => {
                 const response = await fetch('/api/path-history', { cache: 'no-store' });
                 if (!response.ok) throw new Error('History unavailable');
                 const data = await response.json();
-                availableFrom = data.availableFrom;
-                slider.disabled = availableFrom === null;
-                earliest.textContent = availableFrom === null ? 'No recordings yet' : time(availableFrom);
-                if (selected === null) status.textContent = availableFrom === null
-                    ? 'Waiting for recorded positions. History builds as aircraft are tracked.'
-                    : 'Live map · move the slider to explore recorded paths.';
+                applyMetadata(data);
+                if (selected === null) status.textContent = liveStatusText();
             } catch {
                 if (selected === null) status.textContent = 'Path history is unavailable. Live tracking continues.';
-            } finally { availabilityRequest = false; }
-        }
-        function tick() {
-            const end = Math.floor(now() / 1000);
-            slider.max = end;
-            slider.min = Math.max(end - 86400, availableFrom ?? end - 86400);
-            if (selected === null) slider.value = end;
-            if (now() - checkedAt >= 60000) void availability();
-        }
-        async function show(at, token) {
-            try {
-                const response = await fetch(`/api/path-history?at=${at}`, { cache: 'no-store' });
-                if (!response.ok) throw new Error('History unavailable');
-                const data = await response.json();
-                if (token !== request) return;
-                map.setHistory(data);
-                status.textContent = `${time(at - 7200)} – ${time(at)} (Geneva) · recorded trails. Gaps include the 01:00–05:00 tracking pause.`;
-            } catch {
-                if (token === request) status.textContent = 'Unable to load this time. Try moving the slider again or return to live.';
+            } finally {
+                availabilityRequest = false;
             }
         }
+
+        function tick() {
+            syncRange();
+            if (now() - checkedAt >= ARCHIVE_REFRESH_MS) void availability();
+        }
+
+        function loadArchive() {
+            if (archivePromise) return archivePromise;
+            archivePromise = (async () => {
+                try {
+                    const response = await fetch('/api/path-history?all=1', { cache: 'no-store' });
+                    if (!response.ok) throw new Error('History unavailable');
+                    const data = await response.json();
+                    archive = prepareArchive(data, now());
+                    applyMetadata(data);
+                    return archive;
+                } finally {
+                    archivePromise = null;
+                }
+            })();
+            return archivePromise;
+        }
+
+        function renderNow() {
+            frameId = null;
+            if (selected === null || !archive) return;
+            const at = selected;
+            map.setHistory(sliceArchive(archive, at));
+            status.textContent = historyStatusText(at);
+        }
+
+        function scheduleRender() {
+            if (frameId !== null) return;
+            frameId = scheduleFrame(renderNow);
+        }
+
+        function ensureArchive(enteringFromLive) {
+            if (!archive) {
+                map.beginHistory();
+                status.textContent = `Loading recorded paths at ${formatTime(selected)} (Geneva)…`;
+                void loadArchive()
+                    .then(() => {
+                        if (selected !== null) renderNow();
+                    })
+                    .catch(() => {
+                        if (selected !== null) status.textContent = 'Unable to load recorded paths. Try again or return to live.';
+                    });
+                return;
+            }
+            scheduleRender();
+            const isStale = now() - archive.fetchedAt >= ARCHIVE_REFRESH_MS;
+            const dayChanged = dayStart !== null && archive.dayStart !== dayStart;
+            if (enteringFromLive && (isStale || dayChanged)) {
+                void loadArchive()
+                    .then(() => {
+                        if (selected !== null) scheduleRender();
+                    })
+                    .catch(() => { /* Keep showing the cached archive. */ });
+            }
+        }
+
         function live() {
-            request += 1;
-            cancel(pending);
+            if (frameId !== null) {
+                cancelScheduledFrame(frameId);
+                frameId = null;
+            }
             selected = null;
             map.setHistory(null);
-            status.textContent = 'Live map · move the slider to explore recorded paths.';
-            describe();
-            tick();
+            status.textContent = liveStatusText();
+            syncRange();
         }
+
+        function selectTime({ enteringFromLive = selected === null } = {}) {
+            const bounds = currentBounds();
+            if (bounds.unavailable) return;
+            const value = Number(slider.value);
+            if (value >= bounds.sliderMax) {
+                live();
+                return;
+            }
+            selected = Math.max(bounds.sliderMin, Math.min(bounds.sliderMax - STEP_SECONDS, value));
+            slider.value = selected;
+            describe();
+            ensureArchive(enteringFromLive);
+        }
+
+        function stepBy(offsetSeconds) {
+            const bounds = syncRange();
+            if (bounds.unavailable || !Number.isFinite(offsetSeconds) || offsetSeconds === 0) return;
+            const enteringFromLive = selected === null;
+            if (enteringFromLive) {
+                if (offsetSeconds > 0) return;
+                slider.value = Math.max(bounds.sliderMin, bounds.sliderMax + offsetSeconds);
+                selectTime({ enteringFromLive: true });
+                return;
+            }
+            const next = selected + offsetSeconds;
+            if (next >= bounds.sliderMax) {
+                live();
+                return;
+            }
+            slider.value = Math.max(bounds.sliderMin, next);
+            selectTime({ enteringFromLive: false });
+        }
+
         function seek(at) {
             if (availableFrom === null || !Number.isFinite(at)) return false;
-            tick();
-            const end = Number(slider.max);
-            slider.value = Math.max(Number(slider.min), Math.min(end - 1, Math.round(at)));
-            selectTime();
+            const bounds = syncRange();
+            if (bounds.unavailable) return false;
+            const snapped = Math.round(at / STEP_SECONDS) * STEP_SECONDS;
+            const clamped = Math.max(bounds.sliderMin, Math.min(bounds.sliderMax - STEP_SECONDS, snapped));
+            const enteringFromLive = selected === null;
+            slider.value = clamped;
+            selectTime({ enteringFromLive });
             return true;
         }
-        function selectTime() {
-            if (Number(slider.value) >= Number(slider.max)) return live();
-            selected = Number(slider.value);
-            const token = ++request;
-            cancel(pending);
-            describe();
-            status.textContent = `Loading recorded paths at ${time(selected)} (Geneva)…`;
-            map.beginHistory();
-            const at = selected;
-            pending = defer(() => show(at, token), 180);
-        }
+
         function init() {
             slider.disabled = true;
             map.setTrailTimeHandler?.(seek);
-            slider.addEventListener('input', selectTime);
+            slider.addEventListener('input', () => selectTime());
             slider.addEventListener('keydown', event => {
                 if (slider.disabled || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
                 event.preventDefault();
-                const offset = event.key === 'ArrowLeft' ? -30 : 30;
-                slider.value = Math.max(Number(slider.min), Math.min(Number(slider.max), Number(slider.value) + offset));
-                selectTime();
+                stepBy(event.key === 'ArrowLeft' ? -STEP_SECONDS : STEP_SECONDS);
             });
+            for (const button of stepButtons) {
+                const offset = Number(button.dataset?.historyStep ?? button.getAttribute?.('data-history-step'));
+                button.addEventListener('click', () => stepBy(offset));
+            }
             liveButton.addEventListener('click', live);
-            describe();
             tick();
         }
-        return { init, tick, seek };
+
+        return { init, tick, seek, stepBy };
     }
-    return { create };
+
+    return { create, prepareArchive, sliceArchive, historicalHeading, STEP_SECONDS };
 })();
 if (typeof module !== 'undefined') module.exports = MapHistory;

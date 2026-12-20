@@ -179,10 +179,18 @@
                 </div>
                 <div class="map-timeline">
                     <div class="map-timeline-heading"><label for="mapHistoryTime">Go back in time</label><button id="mapHistoryLive" type="button" disabled>Back to live</button></div>
-                    <input id="mapHistoryTime" type="range" min="0" max="1" value="1" step="1" aria-describedby="mapHistoryStatus" disabled>
-                    <div class="map-timeline-heading"><span id="mapHistoryEarliest">Last 24 hours</span><span>Live</span></div>
+                    <input id="mapHistoryTime" type="range" min="0" max="1" value="1" step="30" aria-describedby="mapHistoryStatus" disabled>
+                    <div class="map-timeline-heading"><span id="mapHistoryEarliest">Today (05:00)</span><span id="mapHistoryLatest">Live</span></div>
+                    <div class="map-timeline-steps" role="group" aria-label="Step through history">
+                        <button type="button" data-history-step="-3600" aria-label="Back 1 hour" disabled>-1h</button>
+                        <button type="button" data-history-step="-300" aria-label="Back 5 minutes" disabled>-5m</button>
+                        <button type="button" data-history-step="-60" aria-label="Back 1 minute" disabled>-1m</button>
+                        <button type="button" data-history-step="60" aria-label="Forward 1 minute" disabled>+1m</button>
+                        <button type="button" data-history-step="300" aria-label="Forward 5 minutes" disabled>+5m</button>
+                        <button type="button" data-history-step="3600" aria-label="Forward 1 hour" disabled>+1h</button>
+                    </div>
                     <p id="mapHistoryStatus" class="history-note" role="status">Loading path history…</p>
-                    <p class="history-note">Click a trail to jump to that point in time. Historical views show the preceding two hours of recorded trails, limited to the available recordings. Times are local to Geneva.</p>
+                    <p class="history-note">Click a trail to jump to that point in time, or use arrow keys for 30-second steps. Covers the current Geneva operating day (from 05:00) with two-hour trails. Times are local to Geneva.</p>
                 </div>
                 <div id="mapAircraftDetails" class="map-details arrival-card" role="region" aria-labelledby="mapDetailsHeading" hidden>
                     <div id="mapDetailsPhoto" class="map-details-photo card-photo-wrap"></div>

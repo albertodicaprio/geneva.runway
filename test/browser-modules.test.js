@@ -47,6 +47,32 @@ test('historical map keeps paths and filters but hides stale markers and ignores
     assert.doesNotMatch(elements.mapMarkers.innerHTML, /PAST/);
 });
 
+test('stepping between historical timestamps keeps the selected aircraft card open until returning to live or leaving the window', () => {
+    const { document, elements } = makeDocument();
+    const map = create({ document, now: () => 5000000 });
+    map.init();
+    map.setHistory({ historical: true, aircraft: [aircraft('PAST1', { altitude: 1200 })], generalTraffic: [] });
+    elements.mapMarkers.handlers.click(selectEvent('PAST1'));
+    assert.equal(map.selectedAircraftId, 'PAST1');
+    assert.equal(elements.mapAircraftDetails.hidden, false);
+    assert.equal(elements.mapDetailsAltitude.textContent, '1,200 m');
+
+    map.setHistory({ historical: true, aircraft: [aircraft('PAST1', { altitude: 900 })], generalTraffic: [] });
+    assert.equal(map.selectedAircraftId, 'PAST1');
+    assert.equal(elements.mapAircraftDetails.hidden, false);
+    assert.equal(elements.mapDetailsAltitude.textContent, '900 m');
+
+    map.setHistory({ historical: true, aircraft: [], generalTraffic: [] });
+    assert.equal(map.selectedAircraftId, null);
+    assert.equal(elements.mapAircraftDetails.hidden, true);
+
+    map.setHistory({ historical: true, aircraft: [aircraft('PAST1', { altitude: 800 })], generalTraffic: [] });
+    elements.mapMarkers.handlers.click(selectEvent('PAST1'));
+    assert.equal(map.selectedAircraftId, 'PAST1');
+    map.setHistory(null);
+    assert.equal(map.selectedAircraftId, null);
+});
+
 test('historical map retains arrival trails but removes departed general and Geneva departure trails', () => {
     const { document, elements } = makeDocument();
     const map = create({ document });

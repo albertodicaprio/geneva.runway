@@ -407,8 +407,8 @@ const AircraftMap = (() => {
             if (!history) history = snapshot || { historical: true, aircraft: [], generalTraffic: [] };
         }
         function setHistory(value) {
+            if (!value || !history) selectedAircraftId = null;
             history = value;
-            selectedAircraftId = null;
             update();
         }
         return { init, update, beginHistory, setHistory, setLayer, visibleAircraft,

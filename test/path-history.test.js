@@ -3,7 +3,8 @@ const assert = require('node:assert/strict');
 const fs = require('fs/promises');
 const os = require('os');
 const path = require('path');
-const { createPathHistory } = require('../lib/path-history');
+const { createPathHistory, operatingDayBounds } = require('../lib/path-history');
+const MapHistory = require('../public/map-history');
 const { mapPath } = require('../public/aircraft-map');
 const { createPathHistoryHandler } = require('../api/path-history');
 const { createAircraftService } = require('../lib/aircraft-service');
@@ -97,7 +98,8 @@ test('archive survives restart, deduplicates observations, clips future points a
 });
 
 test('archive splits flight changes and tracking gaps and retains only points in the selected two-hour window', async () => {
-    let now = 100000;
+    const start = Math.floor(Date.parse('2026-12-20T11:00:00Z') / 1000); // 12:00 CET
+    let now = start;
     const archive = createPathHistory({ clock: () => now * 1000 });
     await archive.recordSnapshot({ aircraft: [plane(now)] });
     now += 30;
@@ -114,7 +116,7 @@ test('archive splits flight changes and tracking gaps and retains only points in
     assert.equal(result.generalTraffic.length, 1);
     now += 7201;
     assert.equal((await archive.read(now)).aircraft.length, 0);
-    assert.equal((await archive.read()).availableFrom, 100000);
+    assert.equal((await archive.read()).availableFrom, start);
 });
 
 test('brief recording gaps preserve a curved historical trail through a turn', async () => {
@@ -190,7 +192,7 @@ test('path API validates time and method and reads history without fetching live
         await handler({ url: `/api/path-history${query}`, method }, res);
         return res;
     }
-    for (const query of ['?at=', '?at=no', '?at=-1', '?at=1', '?at=100001', '?at=99999.5'])
+    for (const query of ['?at=', '?at=no', '?at=-1', '?at=1', '?at=14399', '?at=100001', '?at=99999.5', '?all=2', '?all=1&at=99999'])
         assert.equal((await request(query)).code, 400);
     assert.equal((await request('', 'POST')).code, 405);
     assert.equal((await request('')).code, 200);
@@ -198,6 +200,132 @@ test('path API validates time and method and reads history without fetching live
     assert.equal(past.code, 200);
     assert.equal(past.headers['Cache-Control'], 'no-store');
     assert.deepEqual(reads, [null, 99999]);
+});
+
+test('path API serves full operating-day archive for all=1', async () => {
+    const archive = { availableFrom: 90000, availableTo: 100000, dayStart: 14400, paused: false, windowSeconds: 7200, sessions: [] };
+    let archiveCalls = 0;
+    const handler = createPathHistoryHandler({
+        clock: () => 100000000,
+        read: async () => { throw new Error('Should not call read'); },
+        readArchive: async () => { archiveCalls += 1; return archive; }
+    });
+    const res = { headers: {}, setHeader(key, value) { this.headers[key] = value; },
+        status(code) { this.code = code; return this; }, json(body) { this.body = body; return this; } };
+    await handler({ url: '/api/path-history?all=1', method: 'GET' }, res);
+    assert.equal(res.code, 200);
+    assert.equal(res.headers['Cache-Control'], 'no-store');
+    assert.equal(archiveCalls, 1);
+    assert.deepEqual(res.body, archive);
+});
+
+test('operatingDayBounds anchors to 05:00 Geneva time, caps overnight pause at 01:00, and handles DST', () => {
+    const unix = iso => Math.floor(Date.parse(iso) / 1000);
+    // Winter daytime (CET, UTC+1): 2026-12-20 13:30 CET -> 12:30Z
+    const daytime = operatingDayBounds(Date.parse('2026-12-20T12:30:00Z'));
+    assert.equal(daytime.paused, false);
+    assert.equal(daytime.dayStart, unix('2026-12-20T04:00:00Z')); // 05:00 CET
+    assert.equal(daytime.availableTo, unix('2026-12-20T12:30:00Z'));
+
+    // Late night before 01:00 pause: 2026-12-21 00:30 CET -> 2026-12-20T23:30:00Z
+    const lateNight = operatingDayBounds(Date.parse('2026-12-20T23:30:00Z'));
+    assert.equal(lateNight.paused, false);
+    assert.equal(lateNight.dayStart, unix('2026-12-20T04:00:00Z'));
+    assert.equal(lateNight.availableTo, unix('2026-12-20T23:30:00Z'));
+
+    // Overnight pause (01:00-05:00 CET): 2026-12-21 03:00 CET -> 2026-12-21T02:00:00Z
+    const paused = operatingDayBounds(Date.parse('2026-12-21T02:00:00Z'));
+    assert.equal(paused.paused, true);
+    assert.equal(paused.dayStart, unix('2026-12-20T04:00:00Z'));
+    assert.equal(paused.availableTo, unix('2026-12-21T00:00:00Z')); // 01:00 CET
+
+    // Exactly 05:00 CET starts a new operating day
+    const rollover = operatingDayBounds(Date.parse('2026-12-21T04:00:00Z'));
+    assert.equal(rollover.paused, false);
+    assert.equal(rollover.dayStart, unix('2026-12-21T04:00:00Z'));
+
+    // Spring-forward DST (2026-03-29: 02:00 CET -> 03:00 CEST)
+    const springPause = operatingDayBounds(Date.parse('2026-03-29T01:30:00Z')); // 03:30 CEST
+    assert.equal(springPause.paused, true);
+    assert.equal(springPause.dayStart, unix('2026-03-28T04:00:00Z')); // 2026-03-28 05:00 CET
+    assert.equal(springPause.availableTo, unix('2026-03-29T00:00:00Z')); // 2026-03-29 01:00 CET
+    const springDay = operatingDayBounds(Date.parse('2026-03-29T03:00:00Z')); // 05:00 CEST
+    assert.equal(springDay.paused, false);
+    assert.equal(springDay.dayStart, unix('2026-03-29T03:00:00Z')); // 05:00 CEST
+
+    // Fall-back DST (2026-10-25: 03:00 CEST -> 02:00 CET)
+    const fallPause = operatingDayBounds(Date.parse('2026-10-25T01:30:00Z')); // 02:30 CET
+    assert.equal(fallPause.paused, true);
+    assert.equal(fallPause.dayStart, unix('2026-10-24T03:00:00Z')); // 2026-10-24 05:00 CEST
+    assert.equal(fallPause.availableTo, unix('2026-10-24T23:00:00Z')); // 2026-10-25 01:00 CEST
+    const fallDay = operatingDayBounds(Date.parse('2026-10-25T04:00:00Z')); // 05:00 CET
+    assert.equal(fallDay.paused, false);
+    assert.equal(fallDay.dayStart, unix('2026-10-25T04:00:00Z')); // 05:00 CET
+});
+
+test('archive prunes strictly at 05:00 Geneva rollover while preserving the previous operating day overnight', async () => {
+    const unix = iso => Math.floor(Date.parse(iso) / 1000);
+    let nowSec = unix('2026-12-20T18:00:00Z'); // 19:00 CET
+    const archive = createPathHistory({ clock: () => nowSec * 1000 });
+    await archive.recordSnapshot({ aircraft: [plane(nowSec)] });
+
+    // During 03:00 CET pause the recording from 19:00 CET is still available and availableTo stops at 01:00 CET.
+    nowSec = unix('2026-12-21T02:00:00Z'); // 03:00 CET
+    const pausedMeta = await archive.read();
+    assert.equal(pausedMeta.paused, true);
+    assert.equal(pausedMeta.availableFrom, unix('2026-12-20T18:00:00Z'));
+    assert.equal(pausedMeta.availableTo, unix('2026-12-21T00:00:00Z'));
+
+    // At 05:00 CET rollover the previous operating day is pruned.
+    nowSec = unix('2026-12-21T04:00:00Z'); // 05:00 CET
+    const rolledMeta = await archive.read();
+    assert.equal(rolledMeta.paused, false);
+    assert.equal(rolledMeta.availableFrom, null);
+});
+
+test('compact archive slices on the client with parity to server read(at)', async () => {
+    const base = Math.floor(Date.parse('2026-12-20T10:00:00Z') / 1000);
+    let nowSec = base;
+    const archive = createPathHistory({ clock: () => nowSec * 1000 });
+    const details = {
+        route: {
+            airline: { name: 'SWISS', extra: 'drop' },
+            origin: { iata_code: 'LHR', icao_code: 'EGLL', name: 'Heathrow', country_name: 'UK' },
+            destination: { iata_code: 'GVA', icao_code: 'LSGG', name: 'Geneva' }
+        },
+        aircraftDetails: { type: 'A220-300', icao_type: 'BCS3', registration: 'HB-JCA', url_photo_thumbnail: 'https://example.com/p.jpg' }
+    };
+    await archive.recordSnapshot({ aircraft: [plane(base, { ...details, latitude: 46.300001, longitude: 6.100001, altitude: 1200.4, heading: 90.24, velocity: 100.36 })] });
+    nowSec = base + 30;
+    await archive.recordSnapshot({ generalTraffic: [plane(nowSec, { ...details, latitude: 46.3, longitude: 6.2, altitude: 1100, heading: null, velocity: 95,
+        track: { color: '#ff8800', points: [] } })] });
+    nowSec = base + 60;
+    const rawArchive = await archive.readArchive();
+    assert.equal(rawArchive.sessions.length, 1);
+    const session = rawArchive.sessions[0];
+    assert.equal(session.points[0].length, 8, 'Point with differing category/color carries overrides');
+    assert.equal(session.points[1].length, 6, 'Point matching session defaults uses compact 6-tuple');
+    assert.equal(session.route.origin.country_name, undefined);
+    assert.equal(session.aircraftDetails.registration, undefined);
+
+    const prepared = MapHistory.prepareArchive(rawArchive, nowSec * 1000);
+    for (const at of [base, base + 30, base + 200]) {
+        const serverView = await archive.read(at);
+        const clientView = MapHistory.sliceArchive(prepared, at);
+        assert.equal(clientView.historical, true);
+        assert.equal(clientView.aircraft.length, serverView.aircraft.length);
+        assert.equal(clientView.generalTraffic.length, serverView.generalTraffic.length);
+        const serverItem = serverView.aircraft[0] || serverView.generalTraffic[0];
+        const clientItem = clientView.aircraft[0] || clientView.generalTraffic[0];
+        assert.equal(clientItem.icao24, serverItem.icao24);
+        assert.equal(clientItem.callsign, serverItem.callsign);
+        assert.equal(clientItem.historicalActive, serverItem.historicalActive);
+        assert.equal(clientItem.track.color, serverItem.track.color);
+        assert.equal(clientItem.track.points.length, serverItem.track.points.length);
+        assert.equal(clientItem.altitude, Math.round(serverItem.altitude));
+        if (serverItem.heading === null) assert.equal(clientItem.heading, null);
+        else assert.ok(Math.abs(clientItem.heading - serverItem.heading) < 0.2);
+    }
 });
 
 test('imported historical positions use their preceding movement for plane heading without looking ahead', async () => {

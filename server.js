@@ -2,6 +2,7 @@ const http = require('http');
 const fs = require('fs/promises');
 const fsSync = require('fs');
 const path = require('path');
+const zlib = require('zlib');
 
 loadLocalEnv();
 
@@ -106,7 +107,7 @@ function loadLocalEnv() {
     }
 }
 
-function createApiResponseAdapter(res) {
+function createApiResponseAdapter(req, res) {
     return {
         setHeader(name, value) {
             res.setHeader(name, value);
@@ -119,7 +120,21 @@ function createApiResponseAdapter(res) {
             if (!res.hasHeader('Content-Type')) {
                 res.setHeader('Content-Type', 'application/json; charset=utf-8');
             }
-            res.end(JSON.stringify(body));
+            const payload = Buffer.from(JSON.stringify(body));
+            const acceptsGzip = /\bgzip\b/i.test(String(req?.headers?.['accept-encoding'] || ''));
+            if (payload.length >= 1024 && acceptsGzip && !res.hasHeader('Content-Encoding')) {
+                zlib.gzip(payload, (error, compressed) => {
+                    if (error || res.headersSent) {
+                        if (!res.writableEnded) res.end(payload);
+                        return;
+                    }
+                    res.setHeader('Content-Encoding', 'gzip');
+                    res.setHeader('Vary', 'Accept-Encoding');
+                    res.end(compressed);
+                });
+                return;
+            }
+            res.end(payload);
         },
         end(body) {
             res.end(body);
@@ -129,7 +144,7 @@ function createApiResponseAdapter(res) {
 
 async function handleApi(handler, req, res) {
     try {
-        await handler(req, createApiResponseAdapter(res));
+        await handler(req, createApiResponseAdapter(req, res));
     } catch (error) {
         console.error('Unhandled API error:', error);
         if (!res.headersSent) {

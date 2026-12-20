@@ -16,13 +16,24 @@ test('path history endpoint serves local archive metadata and validates requeste
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('cache-control'), 'no-store');
     const metadata = await response.json();
-    assert.equal(metadata.retentionSeconds, 86400);
     assert.equal(metadata.windowSeconds, 7200);
+    assert.equal(Number.isFinite(metadata.dayStart), true);
+    assert.equal(Number.isFinite(metadata.availableTo), true);
+    assert.equal(typeof metadata.paused, 'boolean');
     assert.equal(metadata.aircraft, undefined);
-    const history = await fetch(`${baseUrl}/api/path-history?at=${Math.floor(Date.now() / 1000) - 60}`);
+    const full = await fetch(`${baseUrl}/api/path-history?all=1`, { headers: { 'Accept-Encoding': 'gzip' } });
+    assert.equal(full.status, 200);
+    assert.equal(full.headers.get('content-encoding'), 'gzip');
+    assert.equal(full.headers.get('vary'), 'Accept-Encoding');
+    const archive = await full.json();
+    assert.equal(Array.isArray(archive.sessions), true);
+    assert.equal(archive.sessions.length, 1);
+    assert.equal(archive.sessions[0].points.length, 40);
+    const history = await fetch(`${baseUrl}/api/path-history?at=${metadata.dayStart}`);
     assert.equal(history.status, 200);
     assert.equal((await history.json()).historical, true);
     assert.equal((await fetch(`${baseUrl}/api/path-history?at=0`)).status, 400);
+    assert.equal((await fetch(`${baseUrl}/api/path-history?all=2`)).status, 400);
 });
 
 before(async () => {
@@ -35,6 +46,26 @@ before(async () => {
         fs.writeFileSync(path.join(directory, `${date}.json`), JSON.stringify({ version: 1, date,
             flights: [{ category, airline: 'Swiss', firstSeenAt: Date.now() / 1000 }] }));
     }
+    const { operatingDayBounds } = require('../lib/path-history');
+    const startTs = operatingDayBounds(Date.now()).dayStart;
+    fs.writeFileSync(path.join(testCacheDir, 'path-history.json'), JSON.stringify({
+        version: 1,
+        sessions: [{
+            identity: 'abc123:SWR123',
+            id: `abc123:SWR123:${startTs}`,
+            details: { icao24: 'abc123', callsign: 'SWR123' },
+            points: Array.from({ length: 40 }, (_, i) => ({
+                timestamp: startTs + i * 30,
+                latitude: 46.2 + i * 0.005,
+                longitude: 6.1 + i * 0.005,
+                altitude: 2000 - i * 50,
+                heading: 220,
+                velocity: 100,
+                category: 'arrival',
+                color: '#00bfff'
+            }))
+        }]
+    }));
     server = spawn(process.execPath, ['server.js'], {
         cwd: projectRoot,
         env: { ...process.env, PORT: '0', TMPDIR: testCacheDir,
